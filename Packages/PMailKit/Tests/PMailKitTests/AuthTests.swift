@@ -40,7 +40,12 @@ import Testing
         #expect(url.host == "accounts.google.com")
         #expect(value("code_challenge") == pkce.challenge && value("code_challenge_method") == "S256")
         #expect(value("response_type") == "code" && value("state") == "s1" && value("access_type") == "offline")
-        #expect(value("scope")?.contains("https://mail.google.com/") == true)
+        let scopes = (value("scope") ?? "").split(separator: " ").map(String.init)
+        #expect(scopes.contains("https://mail.google.com/"))
+        // Only the parts of the calendar PMail uses, and nothing granted before.
+        #expect(scopes.filter { $0.contains("/auth/calendar") }.sorted() == ["calendar.calendarlist", "calendar.calendars", "calendar.events",
+                                                                             "calendar.events.freebusy"].map { "https://www.googleapis.com/auth/" + $0 })
+        #expect(value("include_granted_scopes") == nil)
         #expect(value("login_hint") == "jamie@example.com")
     }
 

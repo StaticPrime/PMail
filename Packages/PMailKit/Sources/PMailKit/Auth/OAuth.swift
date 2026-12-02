@@ -40,11 +40,16 @@ public struct OAuthProvider: Sendable, Hashable {
                       scopes: ["openid", "email", "profile", "https://mail.google.com/",
                                // The signature, kept with the account's send-as address.
                                "https://www.googleapis.com/auth/gmail.settings.basic",
-                               "https://www.googleapis.com/auth/calendar", "https://www.googleapis.com/auth/contacts",
+                               // Events; the list of calendars (with their colors and notifications, and people's
+                               // calendars added and taken off); the account's own calendars' names; guests' busy times.
+                               "https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.calendarlist",
+                               "https://www.googleapis.com/auth/calendar.calendars", "https://www.googleapis.com/auth/calendar.events.freebusy",
+                               "https://www.googleapis.com/auth/contacts",
                                "https://www.googleapis.com/auth/contacts.other.readonly", "https://www.googleapis.com/auth/tasks",
                                "https://www.googleapis.com/auth/directory.readonly"],
-                      // Offline access with consent, so the answer always includes a refresh token.
-                      extraParameters: ["access_type": "offline", "prompt": "consent", "include_granted_scopes": "true"])
+                      // Offline access with consent, so the answer always includes a refresh token. Without
+                      // include_granted_scopes: signing in asks for these scopes only, and keeps no older, wider ones.
+                      extraParameters: ["access_type": "offline", "prompt": "consent"])
     }
 
     /// Microsoft: mail (with the mailbox settings that hold its categories, PMail's labels), calendars (Teams meetings
