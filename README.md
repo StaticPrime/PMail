@@ -246,7 +246,7 @@ Tools/release.sh minor      # a minor update: 1.2.3 → 1.3.0
 Tools/release.sh major      # a major update: 1.2.3 → 2.0.0
 ```
 
-The script raises the version and the build number in the Xcode project, commits "Release version 1.2.4", tags it `v1.2.4` and pushes both. The tag starts the Release workflow on GitHub, which runs the package tests, builds the installer with `Tools/make-installer.sh` and publishes it, with its debug symbols, as a GitHub release. The installer keeps the same name in every release, so https://github.com/StaticPrime/PMail/releases/latest/download/PMail.pkg always downloads the newest one. `Tools/release.sh --dry-run` shows the next version without changing anything.
+The script raises the version and the build number in the Xcode project, commits "Release version 1.2.4", tags it `v1.2.4` and pushes both. The tag starts the Release workflow on GitHub, which builds the installer with `Tools/make-installer.sh` and publishes it, with its debug symbols, as a GitHub release. The installer keeps the same name in every release, so https://github.com/StaticPrime/PMail/releases/latest/download/PMail.pkg always downloads the newest one. `Tools/release.sh --dry-run` shows the next version without changing anything. The workflow doesn't run the tests, so run them (Tests, below) before releasing.
 
 Each release also gets `update.json`, which describes the installer (its version, build, minimum macOS, address, size and SHA-256). PMail reads https://github.com/StaticPrime/PMail/releases/latest/download/update.json as it opens, to find new versions. Only a signed and notarized release can update copies already installed: the update installer turns down anything else.
 

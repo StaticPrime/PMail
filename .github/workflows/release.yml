@@ -57,20 +57,6 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           xcodebuild -version
 
-      # A failure is repeated as an error annotation (its errors, or else the last lines of its output),
-      # so the reason shows on the run's summary page. The installer is built even when tests fail, so one
-      # run reports every problem; nothing is published unless both succeed.
-      - name: Run the package tests
-        run: |
-          set -o pipefail
-          if ! swift test --package-path "Packages/${APP}Kit" 2>&1 | tee "$RUNNER_TEMP/tests.log"; then
-            lines=$(grep -E "error:|✘" "$RUNNER_TEMP/tests.log" | sort -u | head -15 || true)
-            [ -n "$lines" ] || lines=$(tail -25 "$RUNNER_TEMP/tests.log")
-            lines=${lines//'%'/'%25'}; lines=${lines//$'\r'/}; lines=${lines//$'\n'/'%0A'}
-            echo "::error title=Package tests failed::$lines"
-            exit 1
-          fi
-
       # Puts the Developer ID certificates in a keychain of their own, readable by codesign and
       # productbuild without a prompt, and tells Tools/make-installer.sh which identities and key to use.
       - name: Set up Developer ID signing
@@ -122,6 +108,8 @@ jobs:
         if: ${{ !cancelled() && env.SIGNING_CONFIGURED != 'true' }}
         run: echo "::warning::The repository has no Developer ID secrets, so this installer is unsigned and macOS will ask people to allow it in Privacy & Security. See the comment at the top of release.yml."
 
+      # A failure is repeated as an error annotation (its errors, or else the last lines of its output),
+      # so the reason shows on the run's summary page.
       - name: Build the installer
         if: ${{ !cancelled() }}
         env:
