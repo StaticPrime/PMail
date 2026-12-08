@@ -21,7 +21,7 @@ PMail is an email, calendar and contacts app for the Mac. Add a Google, Microsof
 
 Works with: Google accounts (mail, calendars and contacts), Microsoft accounts (Outlook.com and Microsoft 365 mail, calendars and contacts), iCloud (Mail, Calendar and Contacts), and any mail server that speaks IMAP or POP with SMTP, with calendar (CalDAV) and contacts (CardDAV) servers if it has them.
 
-PMail is free, needs no account of its own and has no tracking: it talks only to your own mail, calendar and contacts servers, to Apple Maps for place suggestions while you type an event's location (which you can turn off), and to GitHub as it opens, to see whether there's a new version. It runs in the macOS app sandbox, on macOS 14 Sonoma or later. It's written in Swift with AppKit and SwiftUI, and is part of the PuggleSoft family with [PuggleDocs](https://github.com/StaticPrime/PuggleDocs), [PuggleSheets](https://github.com/StaticPrime/PuggleSheets), [PuggleSlides](https://github.com/StaticPrime/PuggleSlides) and [PugglePhotos](https://github.com/StaticPrime/PugglePhotos).
+PMail is free, needs no account of its own and has no tracking: it talks only to your own mail, calendar and contacts servers, to Apple Maps for place suggestions while you type an event's location (which you can turn off), and to GitHub as it opens, to see whether there's a new version. It runs in the macOS app sandbox, on Macs with Apple silicon and macOS 14 Sonoma or later. It's written in Swift with AppKit and SwiftUI, and is part of the PuggleSoft family with [PuggleDocs](https://github.com/StaticPrime/PuggleDocs), [PuggleSheets](https://github.com/StaticPrime/PuggleSheets), [PuggleSlides](https://github.com/StaticPrime/PuggleSlides) and [PugglePhotos](https://github.com/StaticPrime/PugglePhotos).
 
 ## Features
 
@@ -169,9 +169,11 @@ Help ▸ Keyboard Shortcuts (⌘/) lists every keyboard shortcut. Single-key sho
 - An IMAP conversation opened from the inbox includes your replies from Sent, but one opened from Sent doesn't bring in the inbox side.
 - Installing an update takes an administrator's password, so someone who can't give one keeps the version they have (the banner keeps offering the new one). Version 1.1.3 and earlier don't update themselves: the first version that does has to be installed by hand.
 - Updates go where the installer puts PMail, the Applications folder. A copy moved somewhere else stays as it is, and the new version opens from Applications.
+- Versions after 1.1.6 need a Mac with Apple silicon. On an Intel Mac, PMail 1.1.6 and earlier keep working but still find each new version: with Automatic Updates on, they try to install it once and macOS's installer refuses it, and after that the banner offers it.
 
 ## Requirements
 
+- A Mac with Apple silicon (PMail 1.1.6 and earlier run on Intel Macs too)
 - macOS 14 Sonoma or later
 - Xcode 26 or later (developed with Xcode 27.2, Swift 6)
 
@@ -226,7 +228,7 @@ PMail ▸ Settings ▸ Signing In shows whether the copy running has each one.
 Tools/make-installer.sh
 ```
 
-This builds `build/PMail.pkg`, which installs PMail.app in /Applications for all users (macOS asks for an administrator's password). The app runs on every Mac with macOS 14 or later. Beside it goes `build/PMail.dSYM.zip`, the build's debug symbols (see Reading a crash report below). The sign-in client IDs come from the environment or `Config/Secrets.xcconfig`, as above; the script says which providers the build can sign in to.
+This builds `build/PMail.pkg`, which installs PMail.app in /Applications for all users (macOS asks for an administrator's password). The app runs on Macs with Apple silicon and macOS 14 or later, and Installer won't put it on an Intel Mac. Beside it goes `build/PMail.dSYM.zip`, the build's debug symbols (see Reading a crash report below). The sign-in client IDs come from the environment or `Config/Secrets.xcconfig`, as above; the script says which providers the build can sign in to.
 
 A local build is ad-hoc signed and the installer is unsigned. That's fine on the Mac that built it, but a copy that arrives by download or email is blocked the first time: the user has to click **Open Anyway** in System Settings ▸ Privacy & Security. To sign with a Developer ID and have the installer notarized, set the variables described at the top of `Tools/make-installer.sh` before running it. Releases built on GitHub are signed and notarized this way when the repository has the Developer ID secrets (see below).
 
@@ -270,7 +272,7 @@ Release builds are stripped, so a crash report from an installed copy shows the 
 atos -o PMail.app.dSYM/Contents/Resources/DWARF/PMail -arch arm64 -l 0x102048000 0x1020b5e4c 0x1020d2c2c
 ```
 
-Use `-arch x86_64` for a report from an Intel Mac. Symbols fit only the build they came with: `dwarfdump --uuid PMail.app.dSYM` should list the UUID the report gives for PMail.
+Symbols fit only the build they came with: `dwarfdump --uuid PMail.app.dSYM` should list the UUID the report gives for PMail.
 
 ### Reading what a calendar server refused
 
@@ -338,7 +340,7 @@ Packages/PMailKit/           Swift package with the engine (no UI) and the updat
 Config/                      Debug and Release build settings, and the update installer's for debug builds (Signing.xcconfig
                              and Secrets.xcconfig are local and ignored by Git)
 Tools/                       make-icons.swift (draws the app icon), make-installer.sh, release.sh, update-tor.sh and embed-tor.sh
-Vendor/Tor/                  The Tor client built into PMail (tor and libevent, for Apple silicon and Intel), and its licenses
+Vendor/Tor/                  The Tor client built into PMail (tor and libevent, for Apple silicon), and its licenses
 .github/workflows/           The Release and CLA workflows
 ```
 

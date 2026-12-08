@@ -2,20 +2,19 @@
 # Usage: Tools/update-tor.sh [--pin]
 #
 # Puts the Tor Project's own Tor client in Vendor/Tor for Settings ▸ Privacy ▸ Hide IP address: the tor program and
-# its libevent library, for Apple silicon and Intel Macs in one file each, with their licenses. It downloads the Tor
-# Expert Bundle for macOS (which the Tor Project makes for apps that bundle Tor) for the release pinned below, and
-# checks each download against the SHA-256 pinned here and against the release's own list of sums. With gpg
+# its libevent library, for Macs with Apple silicon, with their licenses. It downloads the Tor Expert Bundle
+# for macOS on Apple silicon (which the Tor Project makes for apps that bundle Tor) for the release pinned below, and
+# checks the download against the SHA-256 pinned here and against the release's own list of sums. With gpg
 # installed it also checks that list's signature against the Tor Browser developers' key. Only what a client needs
 # is kept: no pluggable transports and no GeoIP files.
 #
-# To move to a newer release, change TOR_BUNDLE_VERSION and run with --pin, which prints the new sums from the
-# release's list (check its signature with gpg installed); put them below, then run again without --pin. The files
+# To move to a newer release, change TOR_BUNDLE_VERSION and run with --pin, which prints the new sum from the
+# release's list (check its signature with gpg installed); put it below, then run again without --pin. The files
 # in Vendor/Tor are committed, so building PMail never downloads anything.
 set -euo pipefail
 
 TOR_BUNDLE_VERSION="16.0.1"  # Tor 0.4.9.16
 SHA256_AARCH64="0b7d022017c31e3f972d06465bcd7ac50feb66ac825547419a934914fe4bb156"
-SHA256_X86_64="15464d99adc3bb4de1308260d79878336b04a1ac1aeff83e10f192de7d235946"
 # The Tor Browser developers' signing key, which signs each release's list of sums.
 SIGNING_KEY="EF6E286DDA85EA2A4BA7DE684E2C6E8793298290"
 
@@ -46,26 +45,22 @@ bundle() { echo "tor-expert-bundle-macos-$1-$TOR_BUNDLE_VERSION.tar.gz"; }
 
 if [ "${1:-}" = "--pin" ]; then
     echo "SHA256_AARCH64=\"$(listed "$(bundle aarch64)")\""
-    echo "SHA256_X86_64=\"$(listed "$(bundle x86_64)")\""
     exit 0
 fi
 
-for arch in aarch64 x86_64; do
-    file=$(bundle "$arch")
-    if [ "$arch" = aarch64 ]; then pinned="$SHA256_AARCH64"; else pinned="$SHA256_X86_64"; fi
-    echo "Downloading ${file}…"
-    curl -fsSL --retry 3 -o "$WORK/$file" "$BASE/$file" || fail "couldn't download $file"
-    actual=$(shasum -a 256 "$WORK/$file" | awk '{ print $1 }')
-    [ "$actual" = "$pinned" ] || fail "$file doesn't match the sum pinned in this script"
-    [ "$actual" = "$(listed "$file")" ] || fail "$file doesn't match the release's list of sums"
-    mkdir "$WORK/$arch"
-    tar -xzf "$WORK/$file" -C "$WORK/$arch" tor/tor tor/libevent-2.1.7.dylib docs/tor.txt docs/libevent.txt docs/openssl.txt
-done
+file=$(bundle aarch64)
+echo "Downloading ${file}…"
+curl -fsSL --retry 3 -o "$WORK/$file" "$BASE/$file" || fail "couldn't download $file"
+actual=$(shasum -a 256 "$WORK/$file" | awk '{ print $1 }')
+[ "$actual" = "$SHA256_AARCH64" ] || fail "$file doesn't match the sum pinned in this script"
+[ "$actual" = "$(listed "$file")" ] || fail "$file doesn't match the release's list of sums"
+mkdir "$WORK/aarch64"
+tar -xzf "$WORK/$file" -C "$WORK/aarch64" tor/tor tor/libevent-2.1.7.dylib docs/tor.txt docs/libevent.txt docs/openssl.txt
 
 rm -rf "$OUT/tor" "$OUT/libevent-2.1.7.dylib" "$OUT/Licenses"
 mkdir -p "$OUT/Licenses"
-lipo -create "$WORK/aarch64/tor/tor" "$WORK/x86_64/tor/tor" -output "$OUT/tor"
-lipo -create "$WORK/aarch64/tor/libevent-2.1.7.dylib" "$WORK/x86_64/tor/libevent-2.1.7.dylib" -output "$OUT/libevent-2.1.7.dylib"
+cp "$WORK/aarch64/tor/tor" "$OUT/tor"
+cp "$WORK/aarch64/tor/libevent-2.1.7.dylib" "$OUT/libevent-2.1.7.dylib"
 strip -x "$OUT/tor"
 # In the app, tor is in Contents/Helpers and the library in Contents/Frameworks.
 install_name_tool -change @executable_path/libevent-2.1.7.dylib @executable_path/../Frameworks/libevent-2.1.7.dylib "$OUT/tor" 2> /dev/null
