@@ -2,8 +2,9 @@
 import Foundation
 
 /// HealthyPaws as sample runs have it: made up here, so they never reach the real one or the person's mail. It takes a
-/// file with "malware-sample" in it for a threat, one with "suspicious-sample" for suspicious, mail with "phishing-sample"
-/// in it for phishing, and can't check anything with "unreadable-sample" in it.
+/// file with "malware-sample" in it for Mac malware, one with "windows-sample" for Windows malware, one with
+/// "suspicious-sample" for suspicious, mail with "phishing-sample" in it for phishing, and can't check anything with
+/// "unreadable-sample" in it. What it's told is safe it passes from then on.
 final class SampleHealthyPaws: HealthyPawsService {
     var isInstalled: Bool
     /// HealthyPaws' side of the answer.
@@ -14,6 +15,11 @@ final class SampleHealthyPaws: HealthyPawsService {
     private(set) var heardAsking = false
     /// What it has been given to check.
     private(set) var checked: [(name: String, purpose: LinkPurpose)] = []
+    /// The names and threats of the files it has been told are safe.
+    private(set) var markedSafe: [(name: String, threat: String)] = []
+    /// Off, it's an older HealthyPaws, which can't be told.
+    var canMarkSafe = true
+    private var safe: Set<Data> = []
 
     init(isInstalled: Bool = false) {
         self.isInstalled = isInstalled
@@ -34,6 +40,7 @@ final class SampleHealthyPaws: HealthyPawsService {
         guard isReachable else { throw Silent() }
         let data = try file.readToEnd() ?? Data()
         checked.append((name, purpose))
+        if safe.contains(data) { return LinkVerdict(result: .clean, checked: 1) }
         func has(_ marker: String) -> Bool { data.range(of: Data(marker.utf8)) != nil }
         if has("unreadable-sample") { return LinkVerdict(result: .failed, error: "HealthyPaws couldn’t read it.") }
         if purpose == .phishing {
@@ -43,7 +50,12 @@ final class SampleHealthyPaws: HealthyPawsService {
             return LinkVerdict(result: .suspicious, threats: [threat], checked: 1)
         }
         if has("malware-sample") {
-            let threat = LinkThreat(name: "Sample.Threat", type: "windows", isCertain: true, reason: "It matches a known threat.")
+            let threat = LinkThreat(name: "Sample.Threat", type: "mac", isCertain: true, reason: "A Trojan for the Mac.")
+            return LinkVerdict(result: .threat, threats: [threat], checked: 1)
+        }
+        if has("windows-sample") {
+            let threat = LinkThreat(name: "Sample.Windows", type: "windows", isCertain: true, reason: "A Trojan for Windows.",
+                                    system: "windows")
             return LinkVerdict(result: .threat, threats: [threat], checked: 1)
         }
         if has("suspicious-sample") {
@@ -51,6 +63,13 @@ final class SampleHealthyPaws: HealthyPawsService {
             return LinkVerdict(result: .suspicious, threats: [threat], checked: 1)
         }
         return LinkVerdict(result: .clean, checked: 1)
+    }
+
+    func markSafe(_ file: FileHandle, name: String, threat: String) async throws -> LinkAnswer {
+        guard isReachable, canMarkSafe else { throw Silent() }
+        safe.insert(try file.readToEnd() ?? Data())
+        markedSafe.append((name, threat))
+        return LinkAnswer()
     }
 }
 #endif

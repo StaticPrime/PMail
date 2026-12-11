@@ -92,17 +92,7 @@ struct ComposeWindow: View {
                         ScrollView(.horizontal) {
                             HStack(spacing: 8) {
                                 ForEach(Array(model.attachments.enumerated()), id: \.offset) { index, file in
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "paperclip").font(.system(size: 11))
-                                        Text(file.filename).font(.pm(12, .medium)).lineLimit(1)
-                                        Text("(\(MailFormatting().fileSize(file.data.count)))").font(.pm(11)).foregroundStyle(Theme.textSecondary)
-                                        Button { model.removeAttachment(at: index) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Remove \(file.filename)")
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .frame(height: 28)
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.chip.opacity(0.7)))
+                                    ComposeFileChip(file: file) { model.removeAttachment(at: index) }
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -204,6 +194,38 @@ struct ComposeWindow: View {
         } else {
             editor.insertAttributed(piece)
         }
+    }
+}
+
+/// A file on a message being written. One HealthyPaws flagged says so, and can be marked as safe or removed.
+private struct ComposeFileChip: View {
+    let file: OutgoingAttachment
+    let remove: () -> Void
+
+    var body: some View {
+        let healthyPaws = HealthyPaws.shared
+        let problem = healthyPaws.gatesAttachments ? healthyPaws.problem(with: file.data) : nil
+        HStack(spacing: 6) {
+            Image(systemName: problem == nil ? "paperclip" : "exclamationmark.triangle.fill").font(.system(size: 11))
+                .foregroundStyle(problem == nil ? Theme.textPrimary : Theme.danger)
+            Text(file.filename).font(.pm(12, .medium)).lineLimit(1)
+            switch problem {
+            case let .flagged(flag)?:
+                Text(flag.label).font(.pm(11, .semibold)).foregroundStyle(Theme.danger)
+                Button("Mark as Safe…") { Task { await healthyPaws.settle(flag, file.data, name: file.filename) } }
+                    .buttonStyle(.link).font(.pm(11))
+            case .unchecked?:
+                Text("Not checked").font(.pm(11)).foregroundStyle(Theme.danger)
+            default:
+                Text("(\(MailFormatting().fileSize(file.data.count)))").font(.pm(11)).foregroundStyle(Theme.textSecondary)
+            }
+            Button { remove() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(file.filename)")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.chip.opacity(0.7)))
     }
 }
 

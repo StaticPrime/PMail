@@ -131,9 +131,25 @@ struct MessageBodyView: NSViewRepresentable {
                 urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
                 return
             }
-            urlSchemeTask.didReceive(URLResponse(url: url, mimeType: part.mimeType, expectedContentLength: data.count, textEncodingName: nil))
-            urlSchemeTask.didReceive(data)
-            urlSchemeTask.didFinish()
+            guard HealthyPaws.shared.gatesAttachments else { return show(data, as: part.mimeType, at: url, for: urlSchemeTask) }
+            // Checked like any file first: one HealthyPaws doesn't pass isn't drawn, and so can't be dragged out.
+            let key = ObjectIdentifier(urlSchemeTask)
+            loads[key] = Task { [weak self] in
+                let isClean = await HealthyPaws.shared.isClean(data, name: part.filename)
+                // A request WebKit stopped meanwhile mustn't be answered.
+                guard let self, self.loads.removeValue(forKey: key) != nil, !Task.isCancelled else { return }
+                if isClean {
+                    show(data, as: part.mimeType, at: url, for: urlSchemeTask)
+                } else {
+                    urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+                }
+            }
+        }
+
+        private func show(_ data: Data, as mimeType: String, at url: URL, for task: any WKURLSchemeTask) {
+            task.didReceive(URLResponse(url: url, mimeType: mimeType, expectedContentLength: data.count, textEncodingName: nil))
+            task.didReceive(data)
+            task.didFinish()
         }
 
         func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {

@@ -11,6 +11,8 @@ protocol HealthyPawsService: Sendable {
     func consent(_ mine: LinkConsent) async throws -> LinkConsent
     /// Has an open file checked.
     func scan(_ file: FileHandle, name: String, purpose: LinkPurpose) async throws -> LinkVerdict
+    /// Has HealthyPaws remember an open file as safe, by what's in it.
+    func markSafe(_ file: FileHandle, name: String, threat: String) async throws -> LinkAnswer
 }
 
 /// The HealthyPaws on this Mac, asked over XPC.
@@ -24,11 +26,15 @@ struct InstalledHealthyPaws: HealthyPawsService {
     func scan(_ file: FileHandle, name: String, purpose: LinkPurpose) async throws -> LinkVerdict {
         try await HealthyPawsClient().scan(file, name: name, caller: .pMail, purpose: purpose)
     }
+
+    func markSafe(_ file: FileHandle, name: String, threat: String) async throws -> LinkAnswer {
+        try await HealthyPawsClient().markSafe(file, name: name, threat: threat, caller: .pMail)
+    }
 }
 
 /// PMail's side of working with HealthyPaws: whether the two work together (there's one answer for the pair, given in
 /// either app, so turning it off in one turns it off in both), and what PMail has it check: mail for phishing, and files
-/// before they're opened or saved.
+/// before they're opened, saved or sent.
 @Observable
 final class HealthyPaws {
     /// The app's. Sample runs swap in their own before anything reads it.
@@ -52,10 +58,12 @@ final class HealthyPaws {
     /// "Scan attachments".
     var scansAttachments: Bool { didSet { store.set(scansAttachments, forKey: Self.attachmentsKey) } }
 
-    /// Shows what's wrong with a file, and returns whether to go on with it anyway. The self-test answers in its place.
-    @ObservationIgnored var warn: (FileWarning) async -> Bool = { await $0.show() }
-    /// Files already found clean, by what's in them, so each is checked once while PMail runs.
+    /// Says what's wrong with a file, and returns what was chosen. The self-test answers in its place.
+    @ObservationIgnored var warn: (FileWarning) async -> FileWarning.Choice = { await $0.show() }
+    /// Files found clean or marked as safe, by what's in them, so each is checked once while PMail runs.
     @ObservationIgnored private var cleanFiles: Set<Data> = []
+    /// What was made of the files that aren't clean, so they're marked where they're shown.
+    private var notClean: [Data: FileCheck] = [:]
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
     init(service: any HealthyPawsService, store: UserDefaults) {
@@ -146,29 +154,49 @@ final class HealthyPaws {
     /// What HealthyPaws made of a file.
     enum FileCheck: Equatable {
         case clean
-        case suspicious(String)
-        case threat(String)
+        case flagged(FileFlag)
         /// It couldn't be checked, and why.
         case unchecked(String)
     }
 
-    /// Whether a file has been found clean while PMail has been running.
-    func isKnownClean(_ data: Data) -> Bool { cleanFiles.contains(Data(SHA256.hash(data: data))) }
+    private static func digest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
+
+    /// Whether a file has been found clean, or marked as safe, while PMail has been running.
+    func isKnownClean(_ data: Data) -> Bool { cleanFiles.contains(Self.digest(data)) }
+
+    /// What was made of a file that isn't clean; nil for one that is, or hasn't been checked.
+    func problem(with data: Data) -> FileCheck? { notClean.isEmpty ? nil : notClean[Self.digest(data)] }
 
     /// Has HealthyPaws check a file.
+    @discardableResult
     func check(_ data: Data, name: String) async -> FileCheck {
-        let digest = Data(SHA256.hash(data: data))
+        let digest = Self.digest(data)
         if cleanFiles.contains(digest) { return .clean }
+        let found = await ask(about: data, name: name)
+        // Marked as safe while this was being checked.
+        if cleanFiles.contains(digest) { return .clean }
+        if found == .clean {
+            cleanFiles.insert(digest)
+            notClean[digest] = nil
+        } else {
+            notClean[digest] = found
+        }
+        return found
+    }
+
+    private func ask(about data: Data, name: String) async -> FileCheck {
         do {
             let verdict = try await scan(data, name: name, purpose: .file)
             switch verdict.result {
             case .clean:
-                cleanFiles.insert(digest)
                 return .clean
-            case .threat:
-                return .threat(verdict.threats.first?.reason ?? "It matches a known threat.")
-            case .suspicious:
-                return .suspicious(verdict.threats.first?.reason ?? "It looks suspicious.")
+            case .threat, .suspicious:
+                // What could harm this Mac is said first.
+                let threat = verdict.threats.first { $0.system == nil } ?? verdict.threats.first
+                let isCertain = threat?.isCertain ?? (verdict.result == .threat)
+                return .flagged(FileFlag(name: threat?.name ?? "",
+                                         reason: threat?.reason ?? (isCertain ? "It matches a known threat." : "It looks suspicious."),
+                                         system: threat?.system, isCertain: isCertain))
             case .failed:
                 return .unchecked(verdict.error ?? "HealthyPaws couldn’t check it.")
             }
@@ -177,30 +205,53 @@ final class HealthyPaws {
         }
     }
 
-    /// Whether a file may be opened or saved. With attachments scanned, HealthyPaws checks it first, and anything but a
-    /// clean bill of health is said. `onChecked` is called when HealthyPaws has answered, before anything is said.
-    func allows(_ data: Data, name: String, onChecked: () -> Void = {}) async -> Bool {
+    /// Whether a file may be opened or saved. With attachments scanned, HealthyPaws checks it first. One it flags has to
+    /// be marked as safe before anything is done with it; `remove`, where the file came in an email, moves that to the
+    /// Trash instead. `onChecked` is called when HealthyPaws has answered, before anything is said.
+    func allows(_ data: Data, name: String, remove: (() -> Void)? = nil, onChecked: () -> Void = {}) async -> Bool {
         guard gatesAttachments else { return true }
-        let file = name.isEmpty ? "This file" : "“\(name)”"
         let found = await check(data, name: name)
         onChecked()
         switch found {
         case .clean:
             return true
-        case let .threat(reason):
-            _ = await warn(FileWarning(title: "\(file) is blocked",
-                                       message: "HealthyPaws found a threat in it. \(reason)", canGoOn: false))
-            return false
-        case let .suspicious(reason):
-            return await warn(FileWarning(title: "\(file) looks suspicious",
-                                          message: "\(reason) Only go on if you were expecting it.", canGoOn: true))
+        case let .flagged(flag):
+            return await settle(flag, data, name: name, remove: remove)
         case let .unchecked(reason):
-            _ = await warn(FileWarning(title: "\(file) couldn’t be checked", message: """
-                \(reason) Nothing is opened or saved until it has been checked. Try again, or turn off Scan attachments in \
-                Settings ▸ Integrations.
-                """, canGoOn: false))
+            _ = await warn(.unchecked(name, because: reason))
             return false
         }
+    }
+
+    /// Says what's in a flagged file and does what's chosen; true when it was marked as safe.
+    @discardableResult
+    func settle(_ flag: FileFlag, _ data: Data, name: String, remove: (() -> Void)? = nil) async -> Bool {
+        switch await warn(.flagged(name, flag, canRemove: remove != nil)) {
+        case .cancel:
+            return false
+        case .remove:
+            remove?()
+            return false
+        case .markSafe:
+            // Mac malware is asked about twice.
+            if flag.system == nil, flag.isCertain, await warn(.markingMacMalwareSafe(name)) != .markSafe { return false }
+            await markSafe(data, name: name, flag: flag)
+            return true
+        }
+    }
+
+    /// Remembers a file as safe because the person said so, here and in HealthyPaws, which then leaves it alone too.
+    private func markSafe(_ data: Data, name: String, flag: FileFlag) async {
+        let digest = Self.digest(data)
+        cleanFiles.insert(digest)
+        notClean[digest] = nil
+        let problem: String?
+        do {
+            problem = try await handing(data) { try await self.service.markSafe($0, name: name, threat: flag.name) }.error
+        } catch {
+            problem = "Updating HealthyPaws may help."
+        }
+        if let problem { _ = await warn(.notRemembered(because: problem)) }
     }
 
     /// Whether a file is clean, for what's shown without being asked for (a picture's preview, an invitation). True when
@@ -210,9 +261,13 @@ final class HealthyPaws {
         return await check(data, name: name) == .clean
     }
 
-    /// Hands HealthyPaws a copy of something to check, in a file that's deleted as soon as it's open, so nothing else can
-    /// get at it.
     private func scan(_ data: Data, name: String, purpose: LinkPurpose) async throws -> LinkVerdict {
+        try await handing(data) { try await self.service.scan($0, name: name, purpose: purpose) }
+    }
+
+    /// Hands HealthyPaws a copy of something, in a file that's deleted as soon as it's open, so nothing else can get at
+    /// it.
+    private func handing<Reply>(_ data: Data, to ask: (FileHandle) async throws -> Reply) async throws -> Reply {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Check-\(UUID().uuidString)")
         try data.write(to: url, options: .withoutOverwriting)
         let file: FileHandle
@@ -224,7 +279,7 @@ final class HealthyPaws {
         }
         try? FileManager.default.removeItem(at: url)
         defer { try? file.close() }
-        return try await service.scan(file, name: name, purpose: purpose)
+        return try await ask(file)
     }
 
     // MARK: Phishing
@@ -277,31 +332,102 @@ final class HealthyPaws {
     }
 }
 
-/// What PMail says about a file that isn't to be opened or saved just like that.
+/// What HealthyPaws found in a file it flagged.
+struct FileFlag: Equatable {
+    /// The definition that matched.
+    var name: String
+    /// What it is, in words.
+    var reason: String
+    /// The system it's malware for when that isn't the Mac, as HealthyPaws names it. It can't harm this Mac.
+    var system: String?
+    /// Whether it matched something known, rather than only looking suspicious.
+    var isCertain: Bool
+
+    /// The system, as people know it; nil for what could harm this Mac.
+    var systemName: String? {
+        system.map { ["windows": "Windows", "android": "Android", "linux": "Linux", "ios": "iPhone and iPad"][$0] ?? "another system" }
+    }
+
+    /// A few words for the file's card.
+    var label: String {
+        if let systemName { return isCertain ? "\(systemName) malware" : "Possible \(systemName) malware" }
+        return isCertain ? "Malware" : "Looks suspicious"
+    }
+}
+
+/// What PMail says about a file that isn't to be opened, saved or sent just like that, and what can be done about it.
 struct FileWarning: Equatable {
+    enum Choice: Equatable {
+        /// Leave the file as it is.
+        case cancel
+        case markSafe
+        /// Move the email it came in to the Trash.
+        case remove
+    }
+
     var title: String
     var message: String
-    /// Whether the person may go on with it anyway.
-    var canGoOn: Bool
+    /// What can be done besides leaving it.
+    var choices: [Choice] = []
+    var markTitle = "Mark as Safe"
 
-    /// Asks in an alert over the window; true to go on anyway.
-    func show() async -> Bool {
+    private static func called(_ name: String) -> String { name.isEmpty ? "This file" : "“\(name)”" }
+
+    static func flagged(_ name: String, _ flag: FileFlag, canRemove: Bool) -> FileWarning {
+        let file = called(name)
+        let title: String, advice: String
+        if let system = flag.systemName {
+            title = "\(file) \(flag.isCertain ? "has" : "may have") malware for \(system)"
+            advice = switch flag.system {
+            case "windows", "linux": "It won’t harm this Mac unless you run \(system) programs on it, but don’t pass it on."
+            default: "It won’t harm this Mac, but don’t pass it on."
+            }
+        } else if flag.isCertain {
+            title = "\(file) has malware"
+            advice = "Don’t open or send it unless you’re certain HealthyPaws is wrong."
+        } else {
+            title = "\(file) looks suspicious"
+            advice = "Only mark it as safe if you know where it came from and were expecting it."
+        }
+        return FileWarning(title: title, message: "\(flag.reason) \(advice)",
+                           choices: canRemove ? [.markSafe, .remove] : [.markSafe])
+    }
+
+    static func markingMacMalwareSafe(_ name: String) -> FileWarning {
+        FileWarning(title: "Mark Mac malware as safe?", message: """
+            \(called(name)) matches known malware that runs on a Mac. Opening it can let someone take control of your Mac \
+            and steal your passwords and files. Mark it as safe only if you’re certain HealthyPaws is wrong. It won’t be \
+            flagged again.
+            """, choices: [.markSafe], markTitle: "Mark as Safe Anyway")
+    }
+
+    static func unchecked(_ name: String, because reason: String) -> FileWarning {
+        FileWarning(title: "\(called(name)) couldn’t be checked", message: """
+            \(reason) Nothing is opened or saved until it has been checked. Try again, or turn off Scan attachments in \
+            Settings ▸ Integrations.
+            """)
+    }
+
+    static func notRemembered(because reason: String) -> FileWarning {
+        FileWarning(title: "Marked as safe in PMail only",
+                    message: "HealthyPaws couldn’t be told, so it’s only remembered until you quit PMail. \(reason)")
+    }
+
+    /// Asks in an alert over the window. Return and Esc both leave the file as it is.
+    func show() async -> Choice {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = message
-        if canGoOn {
-            alert.addButton(withTitle: "Don’t Open")
-            alert.addButton(withTitle: "Open Anyway")
-        } else {
-            alert.addButton(withTitle: "OK")
-        }
+        alert.addButton(withTitle: choices.isEmpty ? "OK" : "Cancel")
+        for choice in choices { alert.addButton(withTitle: choice == .remove ? "Move Email to Trash" : markTitle) }
         let response: NSApplication.ModalResponse
         if let window = NSApp.keyWindow ?? NSApp.mainWindow {
             response = await alert.beginSheetModal(for: window)
         } else {
             response = alert.runModal()
         }
-        return canGoOn && response == .alertSecondButtonReturn
+        let chosen = response.rawValue - NSApplication.ModalResponse.alertSecondButtonReturn.rawValue
+        return choices.indices.contains(chosen) ? choices[chosen] : .cancel
     }
 }

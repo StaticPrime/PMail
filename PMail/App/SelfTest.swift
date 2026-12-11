@@ -2461,7 +2461,7 @@ enum SelfTest {
         }
         step {
             check(serverLabels("Open me").contains("SPAM"), "to the spam folder")
-            healthyPaws.warn = { warnings.values.append($0); return false }
+            healthyPaws.warn = { warnings.values.append($0); return .cancel }
             Task {
                 for (name, text) in [("Notes.txt", "hello"), ("Setup.exe", "malware-sample"), ("Form.doc", "suspicious-sample"),
                                      ("Scan.pdf", "unreadable-sample")] {
@@ -2470,24 +2470,59 @@ enum SelfTest {
             }
             wait("the files to be checked") { allowed.values.count == 4 }
         }
-        step {
-            check(allowed.values == [true, false, false, false], "only a clean file is opened or saved", "\(allowed.values)")
-            check(warnings.values.map(\.canGoOn) == [false, true, false], "only a suspicious one can be opened anyway",
-                  "\(warnings.values.map(\.title))")
-            healthyPaws.warn = { _ in true }
+        /// Has files allowed one at a time, with `choices` answered to what's asked about them, in order.
+        func open(_ files: [String], choosing choices: [FileWarning.Choice], remove: (() -> Void)? = nil) {
+            warnings.values = []
             allowed.values = []
+            var left = choices
+            healthyPaws.warn = {
+                warnings.values.append($0)
+                return left.isEmpty ? .cancel : left.removeFirst()
+            }
             Task {
-                for text in ["suspicious-sample", "malware-sample"] {
-                    allowed.values.append(await healthyPaws.allows(Data(text.utf8), name: "File"))
+                for text in files {
+                    allowed.values.append(await healthyPaws.allows(Data(text.utf8), name: "File", remove: remove))
                 }
             }
-            wait("the files to be checked again") { allowed.values.count == 2 }
+            wait("the files to be checked") { allowed.values.count == files.count }
         }
         step {
-            check(allowed.values == [true, false], "saying to open it anyway opens a suspicious file, never a threat")
+            check(allowed.values == [true, false, false, false], "only a clean file is opened or saved", "\(allowed.values)")
+            check(warnings.values.map(\.choices) == [[.markSafe], [.markSafe], []],
+                  "a flagged file can be marked as safe or left; one that couldn't be checked, only left",
+                  "\(warnings.values.map(\.title))")
+            open(["windows-sample", "malware-sample", "suspicious-sample"], choosing: [.markSafe, .markSafe, .markSafe, .markSafe])
+        }
+        step {
+            check(allowed.values == [true, true, true], "marked as safe, a flagged file opens", "\(allowed.values)")
+            check(warnings.values.count == 4 && warnings.values.dropFirst(2).first?.markTitle == "Mark as Safe Anyway",
+                  "and Mac malware is asked about twice", "\(warnings.values.map(\.title))")
+            check(pretend?.markedSafe.map(\.threat) == ["Sample.Windows", "Sample.Threat", "Sample.Suspicious"],
+                  "and HealthyPaws is told", "\(pretend?.markedSafe.map(\.threat) ?? [])")
+            open(["windows-sample"], choosing: [])
+        }
+        step {
+            check(allowed.values == [true] && warnings.values.isEmpty, "what's marked as safe isn't asked about again")
+            open(["malware-sample, thought better of"], choosing: [.markSafe, .cancel])
+        }
+        let removed = Recorded<Bool>()
+        step {
+            check(allowed.values == [false] && pretend?.markedSafe.count == 3, "backing out the second time leaves Mac malware blocked")
+            open(["windows-sample, to remove"], choosing: [.remove]) { removed.values.append(true) }
+        }
+        step {
+            check(allowed.values == [false] && removed.values == [true] && warnings.values.first?.choices == [.markSafe, .remove],
+                  "a file from an email can have the email removed instead")
+            pretend?.canMarkSafe = false
+            open(["windows-sample, an older HealthyPaws"], choosing: [.markSafe])
+        }
+        step {
+            check(allowed.values == [true] && warnings.values.last?.title == "Marked as safe in PMail only",
+                  "an older HealthyPaws can't be told, which is said", "\(warnings.values.map(\.title))")
+            pretend?.canMarkSafe = true
             let service = sampleMail
             let session = session
-            let files = [("Notes.txt", "hello"), ("Setup.exe", "malware-sample")].enumerated().map { index, file in
+            let files = [("Notes.txt", "hello"), ("Setup.exe", "windows-sample, forwarded")].enumerated().map { index, file in
                 Attachment(id: "\(index + 1)", filename: file.0, mimeType: "application/octet-stream", size: file.1.utf8.count,
                            data: Data(file.1.utf8))
             }
@@ -2510,12 +2545,46 @@ enum SelfTest {
             wait("the forwarded files to be checked") { app.composers.last?.isCheckingFiles == false }
         }
         step {
-            check(app.composers.last?.attachments.map(\.filename) == ["Notes.txt"], "forwarding leaves out a file that isn't clean",
-                  "\(app.composers.last?.attachments.map(\.filename) ?? [])")
+            guard let composer = app.composers.last else { return check(false, "forwarding opens a message") }
+            composer.to = [MailAddress(email: "friend@neutral.example")]
+            composer.send()
+            check(composer.attachments.map(\.filename) == ["Notes.txt", "Setup.exe"] && !composer.isSending
+                  && composer.error?.contains("flagged “Setup.exe”") == true,
+                  "a message forwarding a flagged file keeps it but can't be sent", composer.error ?? "no error")
+            healthyPaws.warn = { _ in .markSafe }
+            let data = composer.attachments.last?.data ?? Data()
+            if case let .flagged(flag)? = healthyPaws.problem(with: data) {
+                Task { await healthyPaws.settle(flag, data, name: "Setup.exe") }
+            }
+            wait("it to be marked as safe") { composer.fileProblem == nil }
+        }
+        step {
+            check(app.composers.last?.fileProblem == nil, "marked as safe, it can be sent")
             if let composer = app.composers.last { app.close(composer) }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Attached \(UUID().uuidString).txt")
+            try? Data("malware-sample, attached".utf8).write(to: url)
+            let composer = ComposeModel(app: app, session: session)
+            app.open(composer)
+            composer.attach([url])
+            try? FileManager.default.removeItem(at: url)
+            wait("the attached file to be checked") { !composer.isCheckingFiles }
+        }
+        step {
+            guard let composer = app.composers.last else { return check(false, "a new message opens") }
+            check(composer.fileProblem?.contains("flagged") == true, "a file attached by hand is checked too",
+                  composer.fileProblem ?? "nothing")
+            composer.removeAttachment(at: 0)
+            check(composer.fileProblem == nil, "and removing it lets the message go")
+            app.close(composer)
+            if let message = mail.openMessages.last, let remove = mail.removal(of: message.summary) { remove() }
+            wait("the message to go to the Trash") { serverLabels("Two files").contains("TRASH") }
+        }
+        step {
+            check(serverLabels("Two files").contains("TRASH"), "removing a flagged file moves its email to the Trash",
+                  "\(serverLabels("Two files"))")
             healthyPaws.scansAttachments = false
             allowed.values = []
-            Task { allowed.values.append(await healthyPaws.allows(Data("malware-sample".utf8), name: "Setup.exe")) }
+            Task { allowed.values.append(await healthyPaws.allows(Data("malware-sample, off".utf8), name: "Setup.exe")) }
             wait("an answer") { allowed.values.count == 1 }
         }
         step {

@@ -88,7 +88,7 @@ struct IntegrationsSettingsPane: View {
                 }
                 Section("Attachments") {
                     Toggle("Scan attachments", isOn: $healthyPaws.scansAttachments)
-                    Text("A file is checked before it’s opened, saved or previewed. One with a threat in it is blocked, and nothing is opened while HealthyPaws can’t check it.")
+                    Text("A file is checked before it’s opened, saved, previewed or sent. One HealthyPaws flags is blocked until you mark it as safe, or move the email to the Trash. Nothing is opened while HealthyPaws can’t check it.")
                         .font(.pm(11.5)).foregroundStyle(.secondary)
                 }
             }
@@ -98,6 +98,14 @@ struct IntegrationsSettingsPane: View {
             healthyPaws.refresh()
             await healthyPaws.sync()
         }
+    }
+}
+
+extension MailViewModel {
+    /// Moves a message with a flagged file to the Trash; nil where it can't be.
+    func removal(of message: MessageSummary) -> (() -> Void)? {
+        guard openQueuedItem == nil, !message.isDraft, allows(.trash) else { return nil }
+        return { [weak self] in self?.perform(.trash, onMessage: message) }
     }
 }
 

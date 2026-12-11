@@ -70,6 +70,12 @@ struct AboutView: View {
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
                 .padding(.top, 8)
+            // For the pictures on files HealthyPaws flags for another system.
+            Text("The Android robot is reproduced or modified from work created and\nshared by Google, used under CC BY 3.0. The penguin is after Tux,\nby Larry Ewing, made with The GIMP.\nWindows and its logo are trademarks of Microsoft.")
+                .font(.system(size: 9))
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 10)
         }
         .padding(EdgeInsets(top: 0, leading: 30, bottom: 24, trailing: 30))
         .fixedSize()

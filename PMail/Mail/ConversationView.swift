@@ -297,7 +297,7 @@ private struct ExpandedMessage: View {
                 if source == nil { source = try await service.loadMessage(summary).rawSource }
                 guard let source else { throw PMailError.notFound }
                 if !(message.attachments + message.inlineParts).isEmpty,
-                   !(await HealthyPaws.shared.allows(source, name: fileName)) { return }
+                   !(await HealthyPaws.shared.allows(source, name: fileName, remove: mail.removal(of: summary))) { return }
                 save(source)
             } catch {
                 app.report(error, doing: "Downloading the message")
@@ -474,6 +474,8 @@ private struct AttachmentStrip: View {
     let app: AppModel
     let mail: MailViewModel
     let message: MailMessage
+    /// The contents of the files fetched to open or save, by message and file.
+    @State private var fetched: [String: Data] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -484,7 +486,8 @@ private struct AttachmentStrip: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 200), spacing: 12, alignment: .leading)], alignment: .leading, spacing: 12) {
                 ForEach(message.attachments) { attachment in
                     let isCalendarFile = Invitation.isCalendarFile(mimeType: attachment.mimeType, filename: attachment.filename)
-                    AttachmentCard(attachment: attachment,
+                    AttachmentCard(attachment: attachment, data: attachment.data ?? fetched[key(attachment)],
+                                   review: { data, flag in review(attachment, data, flag) },
                                    save: { open in Task { await save(attachment, open: open) } },
                                    saveAs: { Task { await saveAs(attachment) } },
                                    showInCalendar: isCalendarFile ? { Task { await showInCalendar(attachment) } } : nil)
@@ -493,7 +496,17 @@ private struct AttachmentStrip: View {
         }
     }
 
-    /// A file's contents, to open or save. With attachments scanned, only once HealthyPaws has passed it.
+    private func key(_ attachment: Attachment) -> String { message.id + "/" + attachment.id }
+
+    /// What HealthyPaws flagged in a file, with what can be done about it.
+    private func review(_ attachment: Attachment, _ data: Data, _ flag: FileFlag) {
+        Task {
+            await HealthyPaws.shared.settle(flag, data, name: attachment.filename, remove: mail.removal(of: message.summary))
+        }
+    }
+
+    /// A file's contents, to open or save. With attachments scanned, only once HealthyPaws has passed it, or it has been
+    /// marked as safe.
     private func data(for attachment: Attachment) async -> Data? {
         let data: Data
         if let loaded = attachment.data {
@@ -506,6 +519,8 @@ private struct AttachmentStrip: View {
                 return nil
             }
         }
+        // Kept so its card can say what's made of it.
+        fetched[key(attachment)] = data
         let healthyPaws = HealthyPaws.shared
         guard healthyPaws.gatesAttachments, !healthyPaws.isKnownClean(data) else { return data }
         // Said only when it takes a moment, as the first check after HealthyPaws opens can.
@@ -514,7 +529,7 @@ private struct AttachmentStrip: View {
             try await Task.sleep(for: .milliseconds(600))
             app.show(note, duration: 120)
         }
-        let passed = await healthyPaws.allows(data, name: attachment.filename) {
+        let passed = await healthyPaws.allows(data, name: attachment.filename, remove: mail.removal(of: message.summary)) {
             saying.cancel()
             if app.toast?.text == note { app.dismissToast() }
         }
@@ -574,19 +589,35 @@ private struct AttachmentStrip: View {
 
 private struct AttachmentCard: View {
     let attachment: Attachment
+    /// Its contents, once PMail has them.
+    let data: Data?
+    /// Shows what HealthyPaws flagged in it, to mark it as safe or move the email to the Trash.
+    let review: (Data, FileFlag) -> Void
     let save: (_ open: Bool) -> Void
     let saveAs: () -> Void
     /// For a calendar file: shows its event in PMail's calendar, which a click does instead of saving it.
     var showInCalendar: (() -> Void)?
     @State private var hovering = false
-    /// A picture HealthyPaws has passed, whose preview shows.
+    /// HealthyPaws has passed it, so a picture's preview shows.
     @State private var passed = false
+
+    private var flag: FileFlag? {
+        guard HealthyPaws.shared.gatesAttachments, let data, case let .flagged(flag)? = HealthyPaws.shared.problem(with: data)
+        else { return nil }
+        return flag
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
                 Rectangle().fill(Theme.chip.opacity(0.6))
-                if attachment.mimeType.hasPrefix("image/"), passed || !HealthyPaws.shared.gatesAttachments,
+                if let flag {
+                    if let system = flag.system {
+                        SystemBadge(system: system, size: 40)
+                    } else {
+                        Image(systemName: "exclamationmark.shield.fill").font(.system(size: 38)).foregroundStyle(Theme.danger)
+                    }
+                } else if attachment.mimeType.hasPrefix("image/"), passed || !HealthyPaws.shared.gatesAttachments,
                    let data = attachment.data, let image = NSImage(data: data) {
                     Image(nsImage: image).resizable().scaledToFill()
                 } else {
@@ -597,13 +628,18 @@ private struct AttachmentCard: View {
             .frame(height: 96)
             .clipped()
             HStack(spacing: 8) {
-                Image(systemName: "doc").font(.system(size: 12)).foregroundStyle(Theme.danger)
+                Image(systemName: flag == nil ? "doc" : "exclamationmark.triangle.fill").font(.system(size: 12))
+                    .foregroundStyle(Theme.danger)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(attachment.filename.isEmpty ? "Attachment" : attachment.filename).font(.pm(12, .medium)).lineLimit(1)
-                    Text(MailFormatting().fileSize(attachment.size)).font(.pm(11)).foregroundStyle(Theme.textSecondary)
+                    if let flag {
+                        Text(flag.label).font(.pm(11, .semibold)).foregroundStyle(Theme.danger).lineLimit(1)
+                    } else {
+                        Text(MailFormatting().fileSize(attachment.size)).font(.pm(11)).foregroundStyle(Theme.textSecondary)
+                    }
                 }
                 Spacer(minLength: 0)
-                if hovering {
+                if hovering, flag == nil {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 12)).foregroundStyle(Theme.icon)
                 }
             }
@@ -611,7 +647,7 @@ private struct AttachmentCard: View {
         }
         .frame(width: 190)
         .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceRaised))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.divider))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(flag == nil ? Theme.divider : Theme.danger))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .shadow(color: .black.opacity(hovering ? 0.12 : 0), radius: 3, y: 1)
         .contentShape(Rectangle())
@@ -619,20 +655,26 @@ private struct AttachmentCard: View {
         .onTapGesture { if let showInCalendar { showInCalendar() } else { save(false) } }
         .onHover { hovering = $0 }
         .contextMenu {
-            if let showInCalendar {
-                Button("Show in Calendar") { showInCalendar() }
+            if let data, let flag {
+                Button("Mark as Safe or Remove…") { review(data, flag) }
             } else {
-                Button("Open") { save(true) }
+                if let showInCalendar {
+                    Button("Show in Calendar") { showInCalendar() }
+                } else {
+                    Button("Open") { save(true) }
+                }
+                Button("Save to Downloads") { save(false) }
+                Button("Save As…") { saveAs() }
             }
-            Button("Save to Downloads") { save(false) }
-            Button("Save As…") { saveAs() }
         }
-        .help(showInCalendar == nil ? "Click to save to Downloads, double-click to open" : "Click to show it in the calendar")
+        .help(flag != nil ? "HealthyPaws flagged this file. Click to see why and what you can do."
+              : showInCalendar == nil ? "Click to save to Downloads, double-click to open" : "Click to show it in the calendar")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .task(id: [attachment.hashValue, HealthyPaws.shared.gatesAttachments ? 1 : 0]) {
+        .task(id: [attachment.hashValue, HealthyPaws.shared.gatesAttachments ? 1 : 0, flag == nil ? 0 : 1]) {
             passed = false
-            guard HealthyPaws.shared.gatesAttachments, attachment.mimeType.hasPrefix("image/"), let data = attachment.data else { return }
+            // A file PMail already holds is checked as it's shown, so a flagged one is marked before anyone tries it.
+            guard HealthyPaws.shared.gatesAttachments, let data = attachment.data else { return }
             passed = await HealthyPaws.shared.isClean(data, name: attachment.filename)
         }
     }

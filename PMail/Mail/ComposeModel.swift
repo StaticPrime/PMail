@@ -36,8 +36,9 @@ final class ComposeModel: Identifiable {
     var isMinimized = false
     var isExpanded = false
     var isSending = false
-    /// A forwarded message's files are with HealthyPaws.
-    private(set) var isCheckingFiles = false
+    private var fileChecks = 0
+    /// Files are with HealthyPaws.
+    var isCheckingFiles: Bool { fileChecks > 0 }
     var showsFormatting = false
     var showsQuote = false
     var error: String?
@@ -129,32 +130,7 @@ final class ComposeModel: Identifiable {
         attachments = draft.attachments.compactMap { attachment in
             attachment.data.map { OutgoingAttachment(filename: attachment.filename, mimeType: attachment.mimeType, data: $0) }
         }
-        if kind == .forward, HealthyPaws.shared.gatesAttachments, !attachments.isEmpty { checkForwarded() }
-    }
-
-    /// Files forwarded from a message are checked before they go on: one HealthyPaws doesn't pass is left out. Until
-    /// they've been checked, the message can't be sent.
-    private func checkForwarded() {
-        let files = attachments
-        attachments = []
-        isCheckingFiles = true
-        Task {
-            var passed: [OutgoingAttachment] = []
-            var left: [String] = []
-            for file in files {
-                if await HealthyPaws.shared.isClean(file.data, name: file.filename) {
-                    passed.append(file)
-                } else {
-                    left.append("“\(file.filename)”")
-                }
-            }
-            attachments.insert(contentsOf: passed, at: 0)
-            isCheckingFiles = false
-            if !left.isEmpty {
-                app?.show("HealthyPaws didn’t pass \(left.formatted(.list(type: .and))), so \(left.count == 1 ? "it wasn’t" : "they weren’t") added.",
-                          duration: 8)
-            }
-        }
+        checkFiles()
     }
 
     // MARK: Files
@@ -172,11 +148,53 @@ final class ComposeModel: Identifiable {
         if total > 25 * 1024 * 1024 {
             app?.show("These files add up to more than 25 MB, which many mail servers won’t take.", duration: 8)
         }
+        checkFiles()
     }
 
     func removeAttachment(at index: Int) {
         guard attachments.indices.contains(index) else { return }
         attachments.remove(at: index)
+    }
+
+    /// Has HealthyPaws check the files as they're added. One it flags stays, marked, and the message can't go until it's
+    /// marked as safe or removed.
+    private func checkFiles() {
+        let healthyPaws = HealthyPaws.shared
+        let files = attachments.filter { !healthyPaws.isKnownClean($0.data) }
+        guard healthyPaws.gatesAttachments, !files.isEmpty else { return }
+        fileChecks += 1
+        Task {
+            var flagged: [String] = []
+            for file in files {
+                if case .flagged = await healthyPaws.check(file.data, name: file.filename) { flagged.append("“\(file.filename)”") }
+            }
+            fileChecks -= 1
+            if !flagged.isEmpty {
+                let them = flagged.count == 1 ? "it" : "them"
+                app?.show("HealthyPaws flagged \(flagged.formatted(.list(type: .and))). Mark \(them) as safe or remove \(them) before sending.",
+                          duration: 8)
+            }
+        }
+    }
+
+    /// Why the message can't go yet because of its files; nil when it can.
+    var fileProblem: String? {
+        let healthyPaws = HealthyPaws.shared
+        guard healthyPaws.gatesAttachments else { return nil }
+        if isCheckingFiles { return "HealthyPaws is still checking the files. Try again in a moment." }
+        guard let held = attachments.first(where: { !healthyPaws.isKnownClean($0.data) }) else { return nil }
+        if case .flagged? = healthyPaws.problem(with: held.data) {
+            return "HealthyPaws flagged “\(held.filename)”. Mark it as safe or remove it first."
+        }
+        return "HealthyPaws hasn’t checked “\(held.filename)”. Try again in a moment, remove it, or turn off Scan attachments in Settings ▸ Integrations."
+    }
+
+    /// Says so when a file holds the message back, and has one that wasn't checked tried again.
+    private func filesHoldItBack() -> Bool {
+        guard let problem = fileProblem else { return false }
+        error = problem
+        if !isCheckingFiles { checkFiles() }
+        return true
     }
 
     // MARK: Building the message
@@ -243,10 +261,7 @@ final class ComposeModel: Identifiable {
             error = "“\(bad)” isn’t a complete email address."
             return
         }
-        if isCheckingFiles {
-            error = "HealthyPaws is still checking the files. Send again in a moment."
-            return
-        }
+        if filesHoldItBack() { return }
         error = nil
         isSending = true
         let message = outgoing()
@@ -323,10 +338,7 @@ final class ComposeModel: Identifiable {
             error = "Add at least one recipient."
             return
         }
-        if isCheckingFiles {
-            error = "HealthyPaws is still checking the files. Try again in a moment."
-            return
-        }
+        if filesHoldItBack() { return }
         if let bad = invalidAddresses.first {
             error = "“\(bad)” isn’t a complete email address."
             return
@@ -377,6 +389,7 @@ final class ComposeModel: Identifiable {
         } else {
             setPlainBody(message.textBody)
         }
+        checkFiles()
     }
 
     /// Fills the window with a draft kept on this Mac to carry on writing: saving it again replaces it (and, once the

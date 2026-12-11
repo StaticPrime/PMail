@@ -105,6 +105,9 @@ public nonisolated struct ConsentRequest: Codable, Sendable, Equatable {
     /// Moves to the Dog House the file a `scanFile` found a threat in. `request` is a `MoveRequest`; replies with a
     /// `LinkAnswer`.
     func moveToDogHouse(_ request: Data, reply: @escaping @Sendable (Data) -> Void)
+    /// Remembers an open file as fine, by what's in it, so it isn't flagged again until it changes. Asked only when the
+    /// person says so. `request` is a `MarkSafeRequest`; replies with a `LinkAnswer`.
+    func markSafe(_ file: FileHandle, request: Data, reply: @escaping @Sendable (Data) -> Void)
 }
 
 public nonisolated enum LinkCaller: String, Codable, Sendable, CaseIterable {
@@ -212,13 +215,17 @@ public nonisolated struct LinkThreat: Codable, Sendable, Equatable {
     /// One line, in plain words.
     public var reason: String
     public var path: String?
+    /// The system it's malware for, when that isn't the Mac: windows, android, linux or ios. It can't harm this Mac.
+    /// Nil for what could, and from a HealthyPaws that doesn't say.
+    public var system: String?
 
-    public init(name: String, type: String, isCertain: Bool, reason: String, path: String? = nil) {
+    public init(name: String, type: String, isCertain: Bool, reason: String, path: String? = nil, system: String? = nil) {
         self.name = name
         self.type = type
         self.isCertain = isCertain
         self.reason = reason
         self.path = path
+        self.system = system
     }
 }
 
@@ -247,6 +254,21 @@ public nonisolated struct LinkVerdict: Codable, Sendable, Equatable {
         self.checked = checked
         self.error = error
         self.canMove = canMove
+    }
+}
+
+/// A file someone has said is fine, though it was flagged.
+public nonisolated struct MarkSafeRequest: Codable, Sendable, Equatable {
+    /// The file's name, to list it by.
+    public var name: String
+    /// What it was flagged as.
+    public var threat: String
+    public var caller: LinkCaller
+
+    public init(name: String, threat: String, caller: LinkCaller) {
+        self.name = name
+        self.threat = threat
+        self.caller = caller
     }
 }
 
@@ -307,6 +329,11 @@ public nonisolated final class HealthyPawsClient: @unchecked Sendable {
     public func moveToDogHouse(_ id: UUID) async throws -> LinkAnswer {
         let request = PuggleLink.encode(MoveRequest(id: id))
         return try await ask { $0.moveToDogHouse(request, reply: $1) }
+    }
+
+    public func markSafe(_ file: FileHandle, name: String, threat: String, caller: LinkCaller) async throws -> LinkAnswer {
+        let request = PuggleLink.encode(MarkSafeRequest(name: name, threat: threat, caller: caller))
+        return try await ask { $0.markSafe(file, request: request, reply: $1) }
     }
 
     /// Says hello, and once HealthyPaws has proved it's HealthyPaws, sends the message.
