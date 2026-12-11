@@ -57,6 +57,8 @@ final class AppModel {
         /// A file's events, to import into one of the account's calendars.
         case importEvents(ImportedEvents)
         case shortcuts
+        /// Whether to work with HealthyPaws.
+        case healthyPaws
 
         var id: String {
             switch self {
@@ -68,6 +70,7 @@ final class AppModel {
             case let .subscribeToCalendar(kind): kind == .person ? "subscribe-person" : "subscribe-address"
             case let .importEvents(file): "import-\(file.id)"
             case .shortcuts: "shortcuts"
+            case .healthyPaws: "healthypaws"
             }
         }
     }
@@ -154,6 +157,20 @@ final class AppModel {
         if (error as? PMailError) == .cancelled { return }
         let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         show("\(what) didn’t work. \(reason)", duration: 8)
+    }
+
+    // MARK: HealthyPaws
+
+    /// As PMail opens: looks for HealthyPaws, and asks about working with it if no one has answered.
+    func lookForHealthyPaws() {
+        let healthyPaws = HealthyPaws.shared
+        healthyPaws.listen()
+        Task {
+            guard await healthyPaws.look() else { return }
+            // Not over another sheet.
+            while sheet != nil { try? await Task.sleep(for: .seconds(1)) }
+            if healthyPaws.consent.isOn == nil { sheet = .healthyPaws }
+        }
     }
 
     // MARK: Compose

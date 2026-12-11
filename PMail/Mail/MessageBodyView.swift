@@ -124,7 +124,9 @@ struct MessageBodyView: NSViewRepresentable {
             if url.scheme?.lowercased() == RemoteContent.scheme { return loadRemote(url, for: urlSchemeTask) }
             let id = (url.absoluteString.dropFirst("cid:".count).removingPercentEncoding ?? "")
                 .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-            let part = (parent.message.inlineParts + parent.message.attachments).first { $0.contentID == id }
+            // Only the message's own pictures when attachments are scanned: an attached file isn't shown unchecked.
+            let shown = parent.message.inlineParts + (HealthyPaws.shared.gatesAttachments ? [] : parent.message.attachments)
+            let part = shown.first { $0.contentID == id }
             guard let part, let data = part.data else {
                 urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
                 return

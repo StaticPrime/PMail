@@ -86,6 +86,8 @@ final class MailViewModel {
         var discardsDrafts = false
         /// Taken out of the spam folder: the junk filter learns they're good mail.
         var fromSpam = false
+        /// Whether it says anything about the mail: not when PMail moved phishing by itself.
+        var learns = true
     }
     @ObservationIgnored private var pending: [UUID: PendingAction] = [:]
     @ObservationIgnored private var committing: [UUID: PendingAction] = [:]
@@ -798,6 +800,7 @@ final class MailViewModel {
         let firstShow = openMessages.isEmpty
         openMessages = messages
         refreshJunkMarks()
+        screenForPhishing(messages)
         if firstShow {
             // The newest message and every unread one start open; the rest are one line each.
             var expanded = Set(conversation.messages.filter(\.isUnread).map(\.id))
@@ -839,8 +842,8 @@ final class MailViewModel {
     /// remote content is blocked, only when asked for this message or its sender.
     func showsImages(for message: MailMessage) -> Bool {
         let shownByHand = imagesShownFor.contains(message.id)
-        // Junk never loads its pictures by itself.
-        if junkMarks[message.id] != nil || currentFolder?.role == .spam { return shownByHand }
+        // Junk and phishing never load their pictures by themselves.
+        if junkMarks[message.id] != nil || phishingWarnings[message.id] != nil || currentFolder?.role == .spam { return shownByHand }
         return PrivacySettings.shared.loadsRemoteContent(from: message.summary.from?.email, shownByHand: shownByHand)
     }
 
@@ -969,7 +972,7 @@ final class MailViewModel {
     }
 
     private func fileAway(_ action: MailAction, messages: [MessageSummary], count: Int, note: String? = nil, onUndo: (() -> Void)? = nil,
-                          alwaysLeaves: Bool = false, discardsDrafts: Bool = false, staysOpen: Bool = false) {
+                          alwaysLeaves: Bool = false, discardsDrafts: Bool = false, staysOpen: Bool = false, learns: Bool = true) {
         let ids = Set(messages.map(\.id))
         let snapshot = conversations
         let total = totalCount
@@ -991,7 +994,8 @@ final class MailViewModel {
         } else if wasOpen != nil {
             // One message out of a longer conversation: take it out of the reading pane.
             openMessages.removeAll { ids.contains($0.id) }
-            if openMessages.isEmpty { closeConversation() }
+            // Another conversation, still on its way, stays.
+            if openMessages.isEmpty, !isLoadingConversation { closeConversation() }
         }
 
         let id = UUID()
@@ -1012,6 +1016,7 @@ final class MailViewModel {
         item.leaves = leaves
         item.discardsDrafts = discardsDrafts
         item.fromSpam = currentFolder?.role == .spam
+        item.learns = learns
         let delay = undoable ? undoDelay : 0
         item.task = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
@@ -1444,11 +1449,19 @@ final class MailViewModel {
 
     /// Messages showing that were left in the inbox marked as junk or as from a blocked sender, by message ID.
     private(set) var junkMarks: [String: JunkMarks.Mark] = [:]
+    /// Messages showing that HealthyPaws flagged as phishing, with why, by message ID.
+    private(set) var phishingWarnings: [String: String] = [:]
+    /// Messages being checked for phishing now.
+    @ObservationIgnored private var screening: Set<String> = []
 
     func refreshJunkMarks() {
         let summaries = conversations.flatMap(\.messages) + openMessages.map(\.summary)
         let marks = storage.junkMarks
-        Task { junkMarks = await marks.marks(for: summaries) }
+        let checks = storage.phishingChecks
+        Task {
+            junkMarks = await marks.marks(for: summaries)
+            phishingWarnings = await checks.results(for: summaries).compactMapValues(\.warning)
+        }
     }
 
     /// A conversation's mark: junk if any of its messages is, else blocked if one is.
@@ -1463,6 +1476,7 @@ final class MailViewModel {
         let marks = storage.junkMarks
         let kept = storage.keptFromJunk
         let filter = JunkSettings.shared.filter
+        trust([message])
         Task {
             await marks.clear([message])
             await kept.keep([message])
@@ -1485,20 +1499,99 @@ final class MailViewModel {
         app?.show("Unblocked \(email).")
     }
 
+    // MARK: Phishing
+
+    /// With HealthyPaws checking mail for phishing, a message that hasn't been checked is checked as it's opened, and
+    /// goes to the spam folder if it's flagged.
+    private func screenForPhishing(_ messages: [MailMessage]) {
+        let healthyPaws = HealthyPaws.shared
+        guard healthyPaws.screensMail, let app, let session else { return }
+        // Not what the account sent, or what's already in the spam folder or the Trash.
+        let elsewhere = Set([FolderRole.sent, .drafts, .spam, .trash].compactMap { folder(role: $0)?.id })
+        let summaries = messages.map(\.summary).filter { summary in
+            !screening.contains(summary.id) && !elsewhere.contains(summary.folderID ?? "")
+                && elsewhere.isDisjoint(with: summary.labelIDs)
+        }
+        guard !summaries.isEmpty, currentFolder?.role != .spam, currentFolder?.role != .trash else { return }
+        let ids = Set(summaries.map(\.id))
+        screening.formUnion(ids)
+        let sources = Dictionary(messages.compactMap { message in message.rawSource.map { (message.id, $0) } },
+                                 uniquingKeysWith: { first, _ in first })
+        Task {
+            defer { screening.subtract(ids) }
+            let trusted = await healthyPaws.trustedSenders(among: Array(app.accounts.sessions.values))
+            let flagged = await healthyPaws.screen(summaries, in: session, trusted: trusted, sources: sources).map(\.message)
+            guard !flagged.isEmpty else { return }
+            refreshJunkMarks()
+            if canReportSpam {
+                fileAway(.markSpam, messages: flagged, count: 1,
+                         note: "That looks like phishing, so it was moved to \(spamFolderName).", learns: false)
+            }
+        }
+    }
+
+    /// A message HealthyPaws flagged isn't phishing: its warning goes, its sender isn't checked again, and from the spam
+    /// folder it comes back to the inbox.
+    func notPhishing(_ message: MessageSummary) {
+        let wasInSpam = isInSpam(message)
+        phishingWarnings[message.id] = nil
+        junkMarks[message.id] = nil
+        trust([message])
+        let checks = storage.phishingChecks
+        let marks = storage.junkMarks
+        let kept = storage.keptFromJunk
+        Task {
+            await checks.record([message], warning: nil)
+            await marks.clear([message])
+            await kept.keep([message])
+        }
+        if wasInSpam {
+            perform(.notSpam, onMessage: message)
+        } else {
+            app?.show("Marked as not spam. Mail from \(message.from?.email ?? "this sender") won’t be checked for phishing.")
+        }
+    }
+
+    /// Whether a message is in the spam folder.
+    func isInSpam(_ message: MessageSummary) -> Bool {
+        if currentFolder?.role == .spam { return true }
+        guard let spam = folder(role: .spam)?.id else { return false }
+        return message.folderID == spam || message.labelIDs.contains(spam)
+    }
+
+    /// Senders marked as not spam aren't checked for phishing.
+    private func trust(_ messages: [MessageSummary]) {
+        // Never the account's own address: scams often claim to come from it.
+        let own = account.email.lowercased()
+        let senders = messages.compactMap { $0.from?.email.lowercased() }.filter { $0 != own }
+        let book = storage.notSpamSenders
+        Task { await book.add(senders) }
+    }
+
+    /// Mail reported as spam takes its sender off the not-spam list, in every account.
+    private func distrust(_ messages: [MessageSummary]) {
+        let senders = messages.compactMap { $0.from?.email }
+        let books = (app.map { Array($0.accounts.sessions.values) } ?? []).map(\.storage.notSpamSenders)
+        Task { for book in books { await book.remove(senders) } }
+    }
+
     /// What the junk filter learns from a change that reached the server: spam reported is junk, and mail taken out of
     /// the spam folder isn't.
     private func learn(from item: PendingAction) {
+        guard item.learns else { return }
         let filter = JunkSettings.shared.filter
         let marks = storage.junkMarks
         let kept = storage.keptFromJunk
         let messages = item.messages
         switch item.action {
         case .markSpam:
+            distrust(messages)
             Task {
                 await filter.learn(messages, asJunk: true)
                 await marks.clear(messages)
             }
         case .notSpam:
+            trust(messages)
             // Taken out of junk: never put back, whatever the server's own mark on it says.
             Task {
                 await kept.keep(messages)
@@ -1507,6 +1600,8 @@ final class MailViewModel {
             }
         case .moveToInbox, .move:
             guard item.fromSpam else { return }
+            // Back to the inbox is a word for the sender; moving it anywhere else says nothing about them.
+            if item.action == .moveToInbox || item.action == folder(role: .inbox).map({ MailAction.move(toFolderID: $0.id) }) { trust(messages) }
             Task {
                 await kept.keep(messages)
                 await filter.learn(messages, asJunk: false)

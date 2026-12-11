@@ -232,7 +232,9 @@ private struct ExpandedMessage: View {
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showsDetails, arrowEdge: .bottom) { MessageDetails(mail: mail, message: message) }
-                if let mark = mail.junkMarks[message.id] {
+                if let warning = mail.phishingWarnings[message.id] {
+                    PhishingBanner(mail: mail, message: summary, warning: warning).padding(.top, 8)
+                } else if let mark = mail.junkMarks[message.id] {
                     JunkBanner(mail: mail, message: summary, mark: mark).padding(.top, 8)
                 }
                 if MessageHTML.hasRemoteContent(message), !mail.showsImages(for: message) {
@@ -284,25 +286,32 @@ private struct ExpandedMessage: View {
         return (links.first { $0.hasPrefix("https://") } ?? links.first { $0.hasPrefix("mailto:") }).flatMap(URL.init(string:))
     }
 
-    /// Saves the message as it came from the server. A copy kept on this Mac doesn't keep that, so it's fetched.
+    /// Saves the message as it came from the server. A copy kept on this Mac doesn't keep that, so it's fetched. It
+    /// carries the message's files with it, so with attachments scanned, one that has any is checked first.
     private func saveOriginal() {
-        if let data = message.rawSource { return save(data) }
         let service = mail.service
         let summary = message.summary
         Task {
             do {
-                guard let data = try await service.loadMessage(summary).rawSource else { throw PMailError.notFound }
-                save(data)
+                var source = message.rawSource
+                if source == nil { source = try await service.loadMessage(summary).rawSource }
+                guard let source else { throw PMailError.notFound }
+                if !(message.attachments + message.inlineParts).isEmpty,
+                   !(await HealthyPaws.shared.allows(source, name: fileName)) { return }
+                save(source)
             } catch {
                 app.report(error, doing: "Downloading the message")
             }
         }
     }
 
+    private var fileName: String {
+        (message.summary.subject.isEmpty ? "Message" : message.summary.subject).replacingOccurrences(of: "/", with: "-") + ".eml"
+    }
+
     private func save(_ data: Data) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = (message.summary.subject.isEmpty ? "Message" : message.summary.subject)
-            .replacingOccurrences(of: "/", with: "-") + ".eml"
+        panel.nameFieldStringValue = fileName
         panel.allowedContentTypes = [UTType(filenameExtension: "eml") ?? .data]
         if panel.runModal() == .OK, let url = panel.url { try? data.write(to: url) }
     }
@@ -374,7 +383,9 @@ private struct InvitationCard: View {
     private func load() async -> Invitation? {
         var data = file.data
         if data == nil { data = try? await mail.service.loadAttachment(file, in: message.summary) }
-        return data.flatMap { Invitation.read($0, ownerEmail: mail.account.email) }
+        // Nothing from a file HealthyPaws hasn't passed goes on the screen or the calendar.
+        guard let data, await HealthyPaws.shared.isClean(data, name: file.filename) else { return nil }
+        return Invitation.read(data, ownerEmail: mail.account.email)
     }
 
     private func card(_ invitation: Invitation, _ calendar: CalendarViewModel) -> some View {
@@ -482,14 +493,32 @@ private struct AttachmentStrip: View {
         }
     }
 
+    /// A file's contents, to open or save. With attachments scanned, only once HealthyPaws has passed it.
     private func data(for attachment: Attachment) async -> Data? {
-        if let data = attachment.data { return data }
-        do {
-            return try await mail.service.loadAttachment(attachment, in: message.summary)
-        } catch {
-            app.report(error, doing: "Downloading “\(attachment.filename)”")
-            return nil
+        let data: Data
+        if let loaded = attachment.data {
+            data = loaded
+        } else {
+            do {
+                data = try await mail.service.loadAttachment(attachment, in: message.summary)
+            } catch {
+                app.report(error, doing: "Downloading “\(attachment.filename)”")
+                return nil
+            }
         }
+        let healthyPaws = HealthyPaws.shared
+        guard healthyPaws.gatesAttachments, !healthyPaws.isKnownClean(data) else { return data }
+        // Said only when it takes a moment, as the first check after HealthyPaws opens can.
+        let note = "Checking “\(attachment.filename)” with HealthyPaws…"
+        let saying = Task {
+            try await Task.sleep(for: .milliseconds(600))
+            app.show(note, duration: 120)
+        }
+        let passed = await healthyPaws.allows(data, name: attachment.filename) {
+            saying.cancel()
+            if app.toast?.text == note { app.dismissToast() }
+        }
+        return passed ? data : nil
     }
 
     /// Shows a calendar file's event in PMail's calendar (taking an invitation for the account in first), rather than
@@ -550,12 +579,15 @@ private struct AttachmentCard: View {
     /// For a calendar file: shows its event in PMail's calendar, which a click does instead of saving it.
     var showInCalendar: (() -> Void)?
     @State private var hovering = false
+    /// A picture HealthyPaws has passed, whose preview shows.
+    @State private var passed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
                 Rectangle().fill(Theme.chip.opacity(0.6))
-                if attachment.mimeType.hasPrefix("image/"), let data = attachment.data, let image = NSImage(data: data) {
+                if attachment.mimeType.hasPrefix("image/"), passed || !HealthyPaws.shared.gatesAttachments,
+                   let data = attachment.data, let image = NSImage(data: data) {
                     Image(nsImage: image).resizable().scaledToFill()
                 } else {
                     Image(nsImage: NSWorkspace.shared.icon(for: UTType(mimeType: attachment.mimeType) ?? .data))
@@ -598,6 +630,11 @@ private struct AttachmentCard: View {
         .help(showInCalendar == nil ? "Click to save to Downloads, double-click to open" : "Click to show it in the calendar")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .task(id: [attachment.hashValue, HealthyPaws.shared.gatesAttachments ? 1 : 0]) {
+            passed = false
+            guard HealthyPaws.shared.gatesAttachments, attachment.mimeType.hasPrefix("image/"), let data = attachment.data else { return }
+            passed = await HealthyPaws.shared.isClean(data, name: attachment.filename)
+        }
     }
 }
 

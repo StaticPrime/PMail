@@ -69,6 +69,8 @@ struct RootView: View {
             if let session = app.current { ImportEventsSheet(app: app, model: session.calendar, file: file) }
         case .shortcuts:
             ShortcutsView()
+        case .healthyPaws:
+            HealthyPawsQuestion(app: app)
         }
     }
 }

@@ -58,7 +58,32 @@ enum DebugLaunchOptions {
         return defaults
     }()
 
+    /// The made-up HealthyPaws sample runs have. It isn't there unless `-PMHealthyPaws ask` (no one has answered about
+    /// working together) or `-PMHealthyPaws on` (the two work together) says so.
+    static func sampleHealthyPaws() -> HealthyPaws {
+        let mode = defaults.string(forKey: "PMHealthyPaws")
+        let healthyPaws = HealthyPaws(service: SampleHealthyPaws(isInstalled: mode != nil), store: sampleDefaults)
+        if mode == "on" { healthyPaws.answer(true) }
+        return healthyPaws
+    }
+
+    /// `-PMSampleAccounts YES -PMHealthyPawsStatus YES` says hello to the real HealthyPaws, which shows that this build
+    /// can reach it and is signed as it expects, then quits. Nothing is asked of it or changed.
+    private static func reportHealthyPawsStatus() {
+        Task {
+            do {
+                let status = try await HealthyPawsClient().status()
+                print("PMHealthyPawsStatus: answered, version \(status.version), definitions \(status.isReady ? "ready" : "not ready")")
+            } catch {
+                print("PMHealthyPawsStatus: no answer. \((error as? HealthyPawsClient.Unreachable)?.cause ?? error.localizedDescription)")
+            }
+            fflush(stdout)
+            exit(0)
+        }
+    }
+
     static func runIfRequested(_ delegate: AppDelegate) {
+        if usesSampleAccounts, defaults.bool(forKey: "PMHealthyPawsStatus") { return reportHealthyPawsStatus() }
         guard let name = defaults.string(forKey: "PMSnapshot") else {
             if usesSampleAccounts { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { setUp(delegate) } }
             return
@@ -105,7 +130,7 @@ enum DebugLaunchOptions {
             let primary = SampleData.calendars(for: account).first(where: \.isPrimary)?.id ?? ""
             app.calendarSettingsTarget = CalendarSettingsTarget(accountID: account.id, calendarID: primary)
         }
-        // `-PMSettingsPane accounts` (or `general`, `mail`, `signing`) opens Settings on that pane.
+        // `-PMSettingsPane accounts` (or `general`, `mail`, `integrations`, `signing`) opens Settings on that pane.
         if let name = defaults.string(forKey: "PMSettingsPane")?.lowercased(),
            let pane = SettingsWindowController.Pane.allCases.first(where: { $0.title.lowercased().hasPrefix(name) }) {
             SettingsWindowController.show(app, pane: pane)

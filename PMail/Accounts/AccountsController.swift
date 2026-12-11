@@ -41,6 +41,10 @@ struct AccountStorage {
     let keptFromJunk: KeptFromJunk
     /// Everyone it has sent mail to, whose mail is never taken for junk.
     let recipients: PreviousRecipients
+    /// What HealthyPaws made of the messages it has checked for phishing.
+    let phishingChecks: PhishingChecks
+    /// Senders said not to be spam, whose mail isn't checked for phishing.
+    let notSpamSenders: NotSpamSenders
     /// Calendar and contact changes made while their servers couldn't be reached, waiting to be sent.
     let calendarChanges: PendingChanges<CalendarChange>
     let contactChanges: PendingChanges<ContactChange>
@@ -63,6 +67,8 @@ struct AccountStorage {
         junkMarks = JunkMarks(file: folder.appendingPathComponent("JunkMarks.json"))
         keptFromJunk = KeptFromJunk(file: folder.appendingPathComponent(KeptFromJunk.fileName))
         recipients = PreviousRecipients(file: folder.appendingPathComponent("Recipients.json"))
+        phishingChecks = PhishingChecks(file: folder.appendingPathComponent(PhishingChecks.fileName))
+        notSpamSenders = NotSpamSenders(file: folder.appendingPathComponent(NotSpamSenders.fileName))
         calendarChanges = PendingChanges(file: folder.appendingPathComponent(Self.calendarChangesFile))
         contactChanges = PendingChanges(file: folder.appendingPathComponent(Self.contactChangesFile))
         waitingDrafts = PendingChanges(file: folder.appendingPathComponent(Self.waitingDraftsFile))

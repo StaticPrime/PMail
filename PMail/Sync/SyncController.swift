@@ -156,25 +156,68 @@ final class SyncController {
             if let unread = result.inboxUnread {
                 unreadCounts[id] = max(0, unread - result.messages.filter { $0.isUnread && sorted.movedOut.contains($0.id) }.count)
             }
-            let fresh = result.messages.filter { $0.isUnread && !sorted.quiet.contains($0.id) }
             if session.isActivated, pushed || !result.messages.isEmpty { session.mail.serverChanged() }
-            if state != nil { prefetchRemoteContent(of: result.messages.filter { !sorted.quiet.contains($0.id) }, in: session) }
-            // The first check only learns where the inbox is; announcing it would announce the whole inbox.
-            if state != nil, !fresh.isEmpty, UserDefaults.standard.bool(forKey: "NotifyNewMail"), !isShowingInbox(of: session) {
-                notifier.notify(newMail: fresh, in: session.account)
+            // With HealthyPaws checking mail for phishing, a new message is checked before it's announced, its pictures
+            // are fetched or its invitation is taken in. That's done on its own, so the next check doesn't wait.
+            let staying = result.messages.filter { !sorted.movedOut.contains($0.id) }
+            let isFirst = state == nil
+            if !isFirst, HealthyPaws.shared.screensMail, !staying.isEmpty {
+                Task {
+                    let phishing = await screen(staying, in: session)
+                    receive(result.messages, sorted: sorted, phishing: phishing, isFirst: isFirst, in: session)
+                }
+            } else {
+                receive(result.messages, sorted: sorted, phishing: [], isFirst: isFirst, in: session)
             }
-            if !sorted.announce.isEmpty { notifier.notify(newMail: sorted.announce, in: session.account) }
             // Mail an earlier PMail kept on this Mac goes back to the server, on its own.
             Task { await putKeptMailBack(of: session) }
-            // Invitations, answers and cancellations that came by email, for a calendar with no server to take them.
-            if state != nil, session.services.calendar.takesInEmailedInvitations {
-                let arrived = result.messages.filter { ($0.isInvitation == true || $0.hasAttachments) && !sorted.movedOut.contains($0.id) }
-                if !arrived.isEmpty { Task { await takeInInvitations(from: arrived, in: session) } }
-            }
         } catch PMailError.notSupported {
             unsupported.insert(id)
         } catch {
             // A failed check is tried again next time; the window reports its own errors.
+        }
+    }
+
+    /// Has HealthyPaws check new mail for phishing and moves what it flags to the spam folder, returning those.
+    private func screen(_ messages: [MessageSummary], in session: AccountSession) async -> Set<String> {
+        guard let app else { return [] }
+        let healthyPaws = HealthyPaws.shared
+        let trusted = await healthyPaws.trustedSenders(among: Array(app.accounts.sessions.values))
+        let flagged = await healthyPaws.screen(messages, in: session, trusted: trusted).map(\.message)
+        guard !flagged.isEmpty else { return [] }
+        do {
+            try await session.services.mail.perform(.markSpam, on: flagged)
+            if let unread = unreadCounts[session.id] { unreadCounts[session.id] = max(0, unread - flagged.filter(\.isUnread).count) }
+        } catch {
+            // Nowhere to move them (offline, or a server that wouldn't): they stay in the inbox, marked, with a warning
+            // on them.
+            await session.storage.junkMarks.mark(flagged, as: .junk)
+        }
+        if session.isActivated { session.mail.serverChanged() }
+        return Set(flagged.map(\.id))
+    }
+
+    /// What's done with new mail once it's been sorted (and checked): its pictures are fetched, it's announced, and its
+    /// invitations are taken in. None of that for phishing.
+    private func receive(_ messages: [MessageSummary], sorted: NewMailFilter.Result, phishing: Set<String>, isFirst: Bool,
+                         in session: AccountSession) {
+        let welcome = messages.filter { !sorted.quiet.contains($0.id) && !phishing.contains($0.id) }
+        // The first check only learns where the inbox is; announcing it would announce the whole inbox.
+        if !isFirst {
+            prefetchRemoteContent(of: welcome, in: session)
+            let fresh = welcome.filter(\.isUnread)
+            if !fresh.isEmpty, UserDefaults.standard.bool(forKey: "NotifyNewMail"), !isShowingInbox(of: session) {
+                notifier.notify(newMail: fresh, in: session.account)
+            }
+        }
+        let announced = sorted.announce.filter { !phishing.contains($0.id) }
+        if !announced.isEmpty { notifier.notify(newMail: announced, in: session.account) }
+        // Invitations, answers and cancellations that came by email, for a calendar with no server to take them.
+        if !isFirst, session.services.calendar.takesInEmailedInvitations {
+            let arrived = messages.filter {
+                ($0.isInvitation == true || $0.hasAttachments) && !sorted.movedOut.contains($0.id) && !phishing.contains($0.id)
+            }
+            if !arrived.isEmpty { Task { await takeInInvitations(from: arrived, in: session) } }
         }
     }
 
@@ -189,7 +232,8 @@ final class SyncController {
             for file in message.attachments where Invitation.isCalendarFile(mimeType: file.mimeType, filename: file.filename) {
                 let data: Data?
                 if let inline = file.data { data = inline } else { data = try? await mail.loadAttachment(file, in: summary) }
-                guard let data, let invitation = Invitation.read(data, ownerEmail: session.account.email) else { continue }
+                guard let data, await HealthyPaws.shared.isClean(data, name: file.filename),
+                      let invitation = Invitation.read(data, ownerEmail: session.account.email) else { continue }
                 if (try? await session.services.calendar.receive(invitation)) != nil { changed = true }
                 break
             }

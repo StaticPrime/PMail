@@ -4,13 +4,13 @@ import SwiftUI
 
 /// PMail ▸ Settings, in panes along a toolbar so none grows taller than the screen: General (new mail, the keyboard,
 /// updates), Mail (Undo Send, inbox categories), Calendar (each calendar's settings), Junk Mail
-/// (junk and blocked senders' mail), Privacy (remote content), Accounts (each account's settings, blocked senders and
+/// (junk and blocked senders' mail), Privacy (remote content), Integrations (HealthyPaws), Accounts (each account's settings, blocked senders and
 /// sender categories) and Signing In.
 final class SettingsWindowController: NSWindowController {
     private static var shared: SettingsWindowController?
 
     enum Pane: Int, CaseIterable {
-        case general, mail, calendar, junk, privacy, accounts, signingIn
+        case general, mail, calendar, junk, privacy, integrations, accounts, signingIn
 
         var title: String {
             switch self {
@@ -19,6 +19,7 @@ final class SettingsWindowController: NSWindowController {
             case .calendar: "Calendar"
             case .junk: "Junk Mail"
             case .privacy: "Privacy"
+            case .integrations: "Integrations"
             case .accounts: "Accounts"
             case .signingIn: "Signing In"
             }
@@ -31,6 +32,7 @@ final class SettingsWindowController: NSWindowController {
             case .calendar: "calendar"
             case .junk: "xmark.bin"
             case .privacy: "hand.raised"
+            case .integrations: "puzzlepiece.extension"
             case .accounts: "person.crop.circle"
             case .signingIn: "key"
             }
@@ -43,6 +45,7 @@ final class SettingsWindowController: NSWindowController {
             case .calendar: AnyView(CalendarSettingsPane(app: app))
             case .junk: AnyView(JunkMailSettingsPane(app: app))
             case .privacy: AnyView(PrivacySettingsPane())
+            case .integrations: AnyView(IntegrationsSettingsPane())
             case .accounts: AnyView(AccountSettings(app: app))
             case .signingIn: AnyView(SigningInSettings(app: app))
             }

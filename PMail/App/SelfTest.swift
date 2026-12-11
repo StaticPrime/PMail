@@ -138,6 +138,8 @@ enum SelfTest {
     }
 
     private nonisolated final class ResultBox<T>: @unchecked Sendable { var value: T? }
+    /// What a task or a closure came back with, for a later step to check.
+    private final class Recorded<T> { var values: [T] = [] }
 
     // swiftlint:disable:next function_body_length
     private static func run(_ delegate: AppDelegate) {
@@ -2347,6 +2349,182 @@ enum SelfTest {
             let book = session.storage.blockedSenders
             _ = read { try? await book.remove(id: BlockedSender.address("pest@blocked.example").id) }
             junk.policy = JunkPolicy()
+            mail.loadList()
+            wait("the inbox list") { !mail.isLoadingList }
+        }
+
+        // MARK: HealthyPaws
+        let healthyPaws = HealthyPaws.shared
+        let pretend = healthyPaws.service as? SampleHealthyPaws
+        let warnings = Recorded<FileWarning>()
+        let allowed = Recorded<Bool>()
+        var recorder: RecordingNotifier? { app.sync?.notifier as? RecordingNotifier }
+        func announced() -> [String] { recorder?.newMail.flatMap(\.messages).map(\.subject) ?? [] }
+        func scans(for purpose: LinkPurpose) -> Int { pretend?.checked.filter { $0.purpose == purpose }.count ?? 0 }
+        var phishingScans = 0
+        step {
+            check(!healthyPaws.isInstalled && !healthyPaws.screensMail && !healthyPaws.gatesAttachments,
+                  "without HealthyPaws, nothing is checked")
+            pretend?.isInstalled = true
+            app.lookForHealthyPaws()
+            wait("the question about HealthyPaws", upTo: 8) { app.sheet?.id == "healthypaws" && pretend?.heardAsking == true }
+        }
+        step {
+            check(app.sheet?.id == "healthypaws", "finding HealthyPaws, with no answer yet, asks about working with it")
+            check(pretend?.heardAsking == true, "and tells HealthyPaws it's asking")
+            healthyPaws.answer(true)
+            app.sheet = nil
+            wait("HealthyPaws to hear") { pretend?.theirs.isOn == true }
+        }
+        step {
+            check(healthyPaws.screensMail && healthyPaws.gatesAttachments && pretend?.theirs.isOn == true,
+                  "turned on, mail and attachments are checked, and HealthyPaws hears the answer")
+            session.mail.undoDelay = 0.05
+            app.show(.calendar)
+            recorder?.forgetNewMail()
+            deliver([("Verify your account", "security@bank-example.example", "phishing-sample"),
+                     ("Lunch tomorrow?", "pal@neutral.example", "Noon?")], minutes: 20)
+            wait("the phishing to go to spam, and the rest to be announced") {
+                serverLabels("Verify your account").contains("SPAM") && announced().contains("Lunch tomorrow?")
+            }
+        }
+        step {
+            check(serverLabels("Verify your account").contains("SPAM"), "new mail HealthyPaws flags as phishing goes to the spam folder")
+            check(!serverLabels("Lunch tomorrow?").contains("SPAM"), "other new mail stays in the inbox")
+            check(announced().contains("Lunch tomorrow?") && !announced().contains("Verify your account"),
+                  "and only that is announced", "\(announced())")
+            app.show(.mail)
+            // Someone in contacts, and a stranger: the stranger going to spam says both have been looked at.
+            let cache = session.storage.cache
+            let contacts = read { await cache.contacts() } ?? nil
+            let friend = contacts?.first { $0.kind == .contact && !$0.emails.isEmpty }?.emails.first?.value ?? ""
+            check(!friend.isEmpty, "the sample account has a contact to write from")
+            phishingScans = scans(for: .phishing)
+            deliver([("Photos from the park", friend, "phishing-sample"),
+                     ("Prize inside", "win@prizes-example.example", "phishing-sample")], minutes: 22)
+            wait("the stranger's to go to spam") { serverLabels("Prize inside").contains("SPAM") }
+        }
+        step {
+            check(!serverLabels("Photos from the park").contains("SPAM") && scans(for: .phishing) == phishingScans + 1,
+                  "mail from someone in contacts isn't checked")
+            if let flagged = serverSummary("Verify your account") { mail.notPhishing(flagged) }
+            wait("it to come back to the inbox") { serverLabels("Verify your account").contains("INBOX") }
+        }
+        step {
+            check(serverLabels("Verify your account").contains("INBOX") && !serverLabels("Verify your account").contains("SPAM"),
+                  "Not Spam brings a flagged message back to the inbox")
+            phishingScans = scans(for: .phishing)
+            deliver([("Your statement", "security@bank-example.example", "phishing-sample"),
+                     ("Claim now", "other@prizes-example.example", "phishing-sample")], minutes: 24)
+            wait("the stranger's to go to spam") { serverLabels("Claim now").contains("SPAM") }
+        }
+        step {
+            check(!serverLabels("Your statement").contains("SPAM") && scans(for: .phishing) == phishingScans + 1,
+                  "and mail from that sender isn't checked again")
+            if let message = serverSummary("Your statement") { mail.perform(.markSpam, onMessage: message) }
+            wait("it to be reported") { serverLabels("Your statement").contains("SPAM") }
+        }
+        step {
+            deliver("Your statement, again", from: "security@bank-example.example", text: "phishing-sample", minutes: 26)
+            wait("the reported sender's mail to be checked again") { serverLabels("Your statement, again").contains("SPAM") }
+        }
+        step {
+            check(serverLabels("Your statement, again").contains("SPAM"), "reporting a sender's mail as spam has it checked again")
+            healthyPaws.checksPhishing = false
+            deliver("Open me", from: "later@scam-example.example", text: "phishing-sample", minutes: 28)
+            mail.loadList()
+            wait("it to arrive") { mail.conversations.contains { $0.subject == "Open me" } }
+        }
+        step {
+            check(!serverLabels("Open me").contains("SPAM"), "with phishing checks off, new mail isn't checked")
+            healthyPaws.checksPhishing = true
+            // Undo stays up long enough to be seen.
+            session.mail.undoDelay = 6
+            if let conversation = mail.conversations.first(where: { $0.subject == "Open me" }) { mail.open(conversation) }
+            wait("the note that it's going to spam", upTo: 8) { app.toast?.text.contains("phishing") == true }
+        }
+        step {
+            check(app.toast?.text.contains("phishing") == true && app.toast?.actionTitle == "Undo" && mail.openConversation == nil,
+                  "a message not checked yet is checked when opened, and moved with a note saying why, with Undo",
+                  app.toast?.text ?? "no note")
+            session.mail.flushPendingActions()
+            session.mail.undoDelay = 0.05
+            wait("it to go to spam") { serverLabels("Open me").contains("SPAM") }
+        }
+        step {
+            check(serverLabels("Open me").contains("SPAM"), "to the spam folder")
+            healthyPaws.warn = { warnings.values.append($0); return false }
+            Task {
+                for (name, text) in [("Notes.txt", "hello"), ("Setup.exe", "malware-sample"), ("Form.doc", "suspicious-sample"),
+                                     ("Scan.pdf", "unreadable-sample")] {
+                    allowed.values.append(await healthyPaws.allows(Data(text.utf8), name: name))
+                }
+            }
+            wait("the files to be checked") { allowed.values.count == 4 }
+        }
+        step {
+            check(allowed.values == [true, false, false, false], "only a clean file is opened or saved", "\(allowed.values)")
+            check(warnings.values.map(\.canGoOn) == [false, true, false], "only a suspicious one can be opened anyway",
+                  "\(warnings.values.map(\.title))")
+            healthyPaws.warn = { _ in true }
+            allowed.values = []
+            Task {
+                for text in ["suspicious-sample", "malware-sample"] {
+                    allowed.values.append(await healthyPaws.allows(Data(text.utf8), name: "File"))
+                }
+            }
+            wait("the files to be checked again") { allowed.values.count == 2 }
+        }
+        step {
+            check(allowed.values == [true, false], "saying to open it anyway opens a suspicious file, never a threat")
+            let service = sampleMail
+            let session = session
+            let files = [("Notes.txt", "hello"), ("Setup.exe", "malware-sample")].enumerated().map { index, file in
+                Attachment(id: "\(index + 1)", filename: file.0, mimeType: "application/octet-stream", size: file.1.utf8.count,
+                           data: Data(file.1.utf8))
+            }
+            Task {
+                await service?.deliver(from: MailAddress(email: "pal@neutral.example"), to: [MailAddress(email: session.account.email)],
+                                       subject: "Two files", text: "Here they are.", attachments: files,
+                                       at: AppClock.now().addingTimeInterval(30 * 60))
+                await app.sync?.check(session)
+            }
+            mail.loadList()
+            wait("the files to arrive") { mail.conversations.contains { $0.subject == "Two files" } }
+        }
+        step {
+            if let conversation = mail.conversations.first(where: { $0.subject == "Two files" }) { mail.open(conversation) }
+            wait("the message to open") { mail.openMessages.last?.attachments.count == 2 }
+        }
+        step {
+            guard let message = mail.openMessages.last else { return check(false, "the message with files opens") }
+            app.reply(to: message, kind: .forward, in: session)
+            wait("the forwarded files to be checked") { app.composers.last?.isCheckingFiles == false }
+        }
+        step {
+            check(app.composers.last?.attachments.map(\.filename) == ["Notes.txt"], "forwarding leaves out a file that isn't clean",
+                  "\(app.composers.last?.attachments.map(\.filename) ?? [])")
+            if let composer = app.composers.last { app.close(composer) }
+            healthyPaws.scansAttachments = false
+            allowed.values = []
+            Task { allowed.values.append(await healthyPaws.allows(Data("malware-sample".utf8), name: "Setup.exe")) }
+            wait("an answer") { allowed.values.count == 1 }
+        }
+        step {
+            check(allowed.values == [true], "with Scan attachments off, files aren't checked")
+            healthyPaws.scansAttachments = true
+            // Turned off in HealthyPaws.
+            pretend?.theirs = LinkConsent(isOn: false, date: Date().addingTimeInterval(1))
+            Task { await healthyPaws.sync() }
+            wait("PMail to hear") { !healthyPaws.isOn }
+        }
+        step {
+            check(!healthyPaws.isOn && !healthyPaws.screensMail && !healthyPaws.gatesAttachments,
+                  "turned off in HealthyPaws, it's off in PMail too")
+            pretend?.isInstalled = false
+            healthyPaws.refresh()
+            session.mail.undoDelay = 6
+            mail.closeConversation()
             mail.loadList()
             wait("the inbox list") { !mail.isLoadingList }
         }

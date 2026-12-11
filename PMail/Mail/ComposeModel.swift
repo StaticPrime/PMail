@@ -36,6 +36,8 @@ final class ComposeModel: Identifiable {
     var isMinimized = false
     var isExpanded = false
     var isSending = false
+    /// A forwarded message's files are with HealthyPaws.
+    private(set) var isCheckingFiles = false
     var showsFormatting = false
     var showsQuote = false
     var error: String?
@@ -127,6 +129,32 @@ final class ComposeModel: Identifiable {
         attachments = draft.attachments.compactMap { attachment in
             attachment.data.map { OutgoingAttachment(filename: attachment.filename, mimeType: attachment.mimeType, data: $0) }
         }
+        if kind == .forward, HealthyPaws.shared.gatesAttachments, !attachments.isEmpty { checkForwarded() }
+    }
+
+    /// Files forwarded from a message are checked before they go on: one HealthyPaws doesn't pass is left out. Until
+    /// they've been checked, the message can't be sent.
+    private func checkForwarded() {
+        let files = attachments
+        attachments = []
+        isCheckingFiles = true
+        Task {
+            var passed: [OutgoingAttachment] = []
+            var left: [String] = []
+            for file in files {
+                if await HealthyPaws.shared.isClean(file.data, name: file.filename) {
+                    passed.append(file)
+                } else {
+                    left.append("“\(file.filename)”")
+                }
+            }
+            attachments.insert(contentsOf: passed, at: 0)
+            isCheckingFiles = false
+            if !left.isEmpty {
+                app?.show("HealthyPaws didn’t pass \(left.formatted(.list(type: .and))), so \(left.count == 1 ? "it wasn’t" : "they weren’t") added.",
+                          duration: 8)
+            }
+        }
     }
 
     // MARK: Files
@@ -215,6 +243,10 @@ final class ComposeModel: Identifiable {
             error = "“\(bad)” isn’t a complete email address."
             return
         }
+        if isCheckingFiles {
+            error = "HealthyPaws is still checking the files. Send again in a moment."
+            return
+        }
         error = nil
         isSending = true
         let message = outgoing()
@@ -289,6 +321,10 @@ final class ComposeModel: Identifiable {
         takeTypedAddresses()
         guard !to.isEmpty || !cc.isEmpty || !bcc.isEmpty else {
             error = "Add at least one recipient."
+            return
+        }
+        if isCheckingFiles {
+            error = "HealthyPaws is still checking the files. Try again in a moment."
             return
         }
         if let bad = invalidAddresses.first {

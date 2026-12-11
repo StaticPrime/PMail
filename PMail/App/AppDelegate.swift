@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             PrivacySettings.shared = privacy
             JunkSettings.shared = JunkSettings(store: DebugLaunchOptions.sampleDefaults,
                                                filterFile: DebugLaunchOptions.sampleStorage.appendingPathComponent("Junk Filter.json"))
+            HealthyPaws.shared = DebugLaunchOptions.sampleHealthyPaws()
             BuiltInTor.shared.makeRunner = { _, onEvent in SampleTor(onEvent: onEvent) }
             BuiltInTor.shared.connectedFetcher = { _ in SampleRemoteFetcher.shared }
         }
@@ -74,7 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// What opening PMail does, once the splash screen is gone: remote content gets its route (starting the built-in Tor
-    /// when Hide IP address uses it), the window opens, the account showing loads, and the background sync starts.
+    /// when Hide IP address uses it), the window opens, the account showing loads, the background sync starts, and PMail
+    /// looks for HealthyPaws.
     private func finishOpening(notifier: any MailNotifier) {
         PrivacySettings.shared.routeChanged()
         showMainWindow(nil)
@@ -82,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sync = SyncController(app: app, notifier: notifier)
         app.sync = sync
         sync.start()
+        app.lookForHealthyPaws()
         #if DEBUG
         DebugLaunchOptions.runIfRequested(self)
         SelfTest.runIfRequested(self)
