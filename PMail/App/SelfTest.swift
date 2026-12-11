@@ -2177,17 +2177,21 @@ enum SelfTest {
 
         // MARK: Junk mail
         let junk = JunkSettings.shared
+        // Deliveries whose check for new mail hasn't been asked for and returned.
+        var delivering = 0
         /// Delivers mail (to the account's bare address, as junk mostly is, unless `byName`), then checks for it, in that order.
         func deliver(_ mail: [(subject: String, from: String, text: String)], hints: SenderHints? = nil, byName: Bool = false, minutes: Double) {
             let service = sampleMail
             let session = session
             let to = byName ? session.account.address : MailAddress(email: session.account.email)
+            delivering += 1
             Task {
                 for (index, item) in mail.enumerated() {
                     await service?.deliver(from: MailAddress(name: "Sender", email: item.from), to: [to], subject: item.subject, text: item.text,
                                            hints: hints, at: AppClock.now().addingTimeInterval(minutes * 60 + Double(index)))
                 }
                 await app.sync?.check(session)
+                delivering -= 1
             }
         }
         func deliver(_ subject: String, from email: String, text: String, hints: SenderHints? = nil, byName: Bool = false, minutes: Double) {
@@ -2433,7 +2437,11 @@ enum SelfTest {
             healthyPaws.checksPhishing = false
             deliver("Open me", from: "later@scam-example.example", text: "phishing-sample", minutes: 28)
             mail.loadList()
-            wait("it to arrive") { mail.conversations.contains { $0.subject == "Open me" } }
+            // The background check must have seen it too, with phishing checks still off: one still on its way would check
+            // it once they're back on, and move it before it's opened.
+            wait("it to arrive") {
+                delivering == 0 && app.sync?.isChecking(session) != true && mail.conversations.contains { $0.subject == "Open me" }
+            }
         }
         step {
             check(!serverLabels("Open me").contains("SPAM"), "with phishing checks off, new mail isn't checked")

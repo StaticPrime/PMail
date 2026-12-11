@@ -88,6 +88,8 @@ final class SyncController {
     #if DEBUG
     /// Pretends the network went away or came back (for the self-test).
     func pretendNetwork(online: Bool) { networkChanged(online: online) }
+    /// A check for the account's new mail is under way, or due after the one that is.
+    func isChecking(_ session: AccountSession) -> Bool { checking.contains(session.id) || checkAgain[session.id] != nil }
     #endif
 
     private func networkChanged(online: Bool) {
