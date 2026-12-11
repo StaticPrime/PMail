@@ -209,6 +209,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showAboutWindow(_ sender: Any?) { AboutWindowController.show() }
 
+    /// PMail ▸ Check for Updates…: what it finds shows on the window in front, or on PMail's.
+    @objc func checkForUpdates(_ sender: Any?) {
+        UpdateController.shared.checkForUpdates(in: NSApp.keyWindow ?? windowController?.window)
+    }
+
     @objc func showSettings(_ sender: Any?) { SettingsWindowController.show(app) }
 }
 

@@ -2544,6 +2544,10 @@ enum SelfTest {
             check(validateEveryMenuItem(controller) >= 30, "and on the calendar")
             app.show(.contacts)
             check(validateEveryMenuItem(controller) >= 30, "and on contacts")
+            let appItems = NSApp.mainMenu?.items.first?.submenu?.items ?? []
+            let about = appItems.firstIndex { $0.title == "About PMail" }
+            check(about != nil && appItems.firstIndex { $0.action == #selector(AppDelegate.checkForUpdates(_:)) } == about.map { $0 + 1 },
+                  "Check for Updates… sits right under About PMail", appItems.map(\.title).joined(separator: ", "))
             delegate.showAboutWindow(nil)
             check(NSImage(named: "AboutLogo") != nil, "the About window has the logo")
             check(AboutView.version.hasPrefix("Version "), "and the version", AboutView.version)
