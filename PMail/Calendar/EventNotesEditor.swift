@@ -128,25 +128,34 @@ private struct NotesTextView: NSViewRepresentable {
     }
 }
 
-/// A formatted description for showing in SwiftUI text: bold, italic, underlining and links, with list markers as
-/// they read ("• Budget", "1. First").
+/// A description as it's shown to read: bold, italic, underlining and links, with list markers as they read
+/// ("• Budget", "1. First"); a plain one with its web addresses made into links.
 enum RichNotes {
-    static func attributed(fromHTML html: String) -> AttributedString {
-        let text = RichTextHTML.attributedString(fromHTML: html)
-        var result = AttributedString()
-        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
-            var piece = AttributedString((text.string as NSString).substring(with: range)
-                .replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\u{2028}", with: "\n"))
-            var intent: InlinePresentationIntent = []
-            if let font = attributes[.font] as? NSFont {
-                let traits = font.fontDescriptor.symbolicTraits
-                if traits.contains(.bold) { intent.insert(.stronglyEmphasized) }
-                if traits.contains(.italic) { intent.insert(.emphasized) }
+    static func shown(_ plain: String, html: String?) -> NSAttributedString {
+        let font = NSFont.systemFont(ofSize: 12.5)
+        let basic: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(Theme.textPrimary)]
+        guard let html else {
+            let result = NSMutableAttributedString(string: plain, attributes: basic)
+            let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+            for match in detector?.matches(in: plain, range: NSRange(location: 0, length: result.length)) ?? [] {
+                if let url = match.url { result.addAttribute(.link, value: url, range: match.range) }
             }
-            if !intent.isEmpty { piece.inlinePresentationIntent = intent }
-            if let underline = attributes[.underlineStyle] as? Int, underline != 0, attributes[.link] == nil { piece.underlineStyle = .single }
-            if let link = attributes[.link] { piece.link = (link as? URL) ?? (link as? String).flatMap(URL.init(string:)) }
-            result += piece
+            return result
+        }
+        let source = RichTextHTML.attributedString(fromHTML: html)
+        let result = NSMutableAttributedString()
+        source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attributes, range, _ in
+            // Pictures aren't shown here.
+            guard attributes[.attachment] == nil else { return }
+            var kept = basic
+            if let traits = (attributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits.intersection([.bold, .italic]), !traits.isEmpty {
+                kept[.font] = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize) ?? font
+            }
+            if let underline = attributes[.underlineStyle] as? Int, underline != 0, attributes[.link] == nil { kept[.underlineStyle] = underline }
+            if let link = attributes[.link], let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:)) { kept[.link] = url }
+            let piece = (source.string as NSString).substring(with: range)
+                .replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\u{2028}", with: "\n")
+            result.append(NSAttributedString(string: piece, attributes: kept))
         }
         return result
     }

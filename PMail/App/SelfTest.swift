@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import PMailKit
+import WebKit
 
 /// `-PMSelfTest YES`: drives the main window on the sample accounts and prints SELFTEST PASS/FAIL lines. Each step
 /// runs in its own turn of the run loop; `wait` holds the next step until something finishes.
@@ -29,6 +30,18 @@ enum SelfTest {
     }
 
     static func step(_ body: @escaping () -> Void) { steps.append(body) }
+
+    /// Tells the open message's page the mouse is on its first link, or has left it, as moving the mouse would.
+    private static func pointAtLink(in window: NSWindow, _ event: String) {
+        var views = [window.contentView].compactMap { $0 }
+        while let view = views.popLast() {
+            if let page = view as? BodyWebView {
+                page.evaluateJavaScript("document.querySelector('a')?.dispatchEvent(new MouseEvent('\(event)', {bubbles: true}))",
+                                        in: nil, in: .defaultClient)
+            }
+            views += view.subviews
+        }
+    }
 
     /// Holds the next step until `condition` holds or `timeout` seconds pass (then the step after it fails its checks).
     static func wait(_ name: String = "", upTo timeout: Double = 5, until condition: @escaping () -> Bool) {
@@ -249,6 +262,27 @@ enum SelfTest {
             window.makeFirstResponder(nil)
             if let event = key("u", window: window) { _ = controller.handleKey(event) }
             check(mail.openConversation == nil, "U goes back to the list")
+        }
+        step {
+            // The pointing hand over a message's links: its page says when the mouse is on one.
+            guard let prototypes = mail.conversations.first(where: { $0.subject == "Prototype links for Thursday" }) else {
+                return check(false, "the message with a link is listed")
+            }
+            MessageBodyView.reportedOverLink = nil
+            mail.open(prototypes)
+            wait("the message's page to report the mouse on its link") {
+                pointAtLink(in: window, "mouseover")
+                return MessageBodyView.reportedOverLink == true
+            }
+        }
+        step {
+            check(MessageBodyView.reportedOverLink == true, "a message says when the mouse is on one of its links, for the pointing hand")
+            pointAtLink(in: window, "mouseout")
+            wait("the mouse to leave the link") { MessageBodyView.reportedOverLink == false }
+        }
+        step {
+            check(MessageBodyView.reportedOverLink == false, "and when it has left it")
+            mail.closeConversation()
         }
         step {
             // Deleting the open conversation goes back to its list and page, not on to the next conversation; Undo puts it back.
@@ -1204,11 +1238,18 @@ enum SelfTest {
         step {
             let calendar = session.calendar
             let review = calendar.events.first { $0.title == "Design review" }
-            let shown = RichNotes.attributed(fromHTML: review?.notesHTML ?? "")
-            check(shown.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true && String(shown[$0.range].characters) == "Agenda" },
-                  "a formatted description shows its bold")
-            check(shown.runs.contains { $0.link?.host == "docs.example.com" } && String(shown.characters).contains("• Onboarding flows"),
-                  "with its link and its list")
+            let shown = RichNotes.shown(review?.notes ?? "", html: review?.notesHTML)
+            var bold = false, linked = false
+            shown.enumerateAttributes(in: NSRange(location: 0, length: shown.length)) { attributes, range, _ in
+                let isBold = (attributes[.font] as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true
+                if isBold, (shown.string as NSString).substring(with: range) == "Agenda" { bold = true }
+                if (attributes[.link] as? URL)?.host == "docs.example.com" { linked = true }
+            }
+            check(bold, "a formatted description shows its bold")
+            check(linked && shown.string.contains("• Onboarding flows"), "with its link and its list")
+            let plain = RichNotes.shown("Notes at https://notes.example.com/today", html: nil)
+            check((plain.attribute(.link, at: plain.length - 1, effectiveRange: nil) as? URL)?.host == "notes.example.com"
+                  && plain.attribute(.link, at: 0, effectiveRange: nil) == nil, "a plain description's web addresses are links")
             guard var draft = calendar.newDraft() else { return }
             draft.title = "Self-test notes"
             let text = NSMutableAttributedString(string: "Agenda", attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])

@@ -13,6 +13,8 @@ struct MessageBodyView: NSViewRepresentable {
     /// The account's copies of remote content, which pictures come from (and are kept in) when they load.
     var cache: RemoteContentCache?
     @Binding var height: CGFloat
+    /// Whether the mouse is over one of the message's links, for the cursor.
+    @Binding var isOverLink: Bool
     var onMailto: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -20,6 +22,8 @@ struct MessageBodyView: NSViewRepresentable {
     #if DEBUG
     /// The remote content message pages were given, for the self-test.
     static var remoteContentServed: [URL] = []
+    /// What a message page last said about the mouse and its links, for the self-test.
+    static var reportedOverLink: Bool?
     #endif
 
     func makeNSView(context: Context) -> BodyWebView {
@@ -30,8 +34,10 @@ struct MessageBodyView: NSViewRepresentable {
         configuration.setURLSchemeHandler(context.coordinator, forURLScheme: RemoteContent.scheme)
         let controller = configuration.userContentController
         controller.add(context.coordinator, contentWorld: .defaultClient, name: "pmHeight")
-        controller.addUserScript(WKUserScript(source: Self.heightScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
-                                              in: .defaultClient))
+        controller.add(context.coordinator, contentWorld: .defaultClient, name: "pmLink")
+        for script in [Self.heightScript, Self.linkScript] {
+            controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        }
         let webView = BodyWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
@@ -49,7 +55,9 @@ struct MessageBodyView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: BodyWebView, coordinator: Coordinator) {
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "pmHeight", contentWorld: .defaultClient)
+        for name in ["pmHeight", "pmLink"] {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: name, contentWorld: .defaultClient)
+        }
         coordinator.cancelLoads()
     }
 
@@ -60,6 +68,16 @@ struct MessageBodyView: NSViewRepresentable {
         if (window.ResizeObserver) { new ResizeObserver(post).observe(document.documentElement); }
         window.addEventListener('load', post);
         post();
+    })();
+    """
+
+    /// Reports the mouse coming onto a link and leaving it.
+    private static let linkScript = """
+    (function() {
+        var over = false;
+        function post(next) { if (next !== over) { over = next; window.webkit.messageHandlers.pmLink.postMessage(next); } }
+        document.addEventListener('mouseover', function(e) { post(!!(e.target.closest && e.target.closest('a[href], area[href]'))); }, true);
+        document.addEventListener('mouseout', function(e) { if (!e.relatedTarget) post(false); }, true);
     })();
     """
 
@@ -95,6 +113,14 @@ struct MessageBodyView: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "pmLink" {
+                let over = message.body as? Bool ?? false
+                parent.isOverLink = over
+                #if DEBUG
+                MessageBodyView.reportedOverLink = over
+                #endif
+                return
+            }
             guard let value = message.body as? Double ?? (message.body as? Int).map(Double.init) else { return }
             let height = max(24, min(CGFloat(value), 200_000))
             if abs(parent.height - height) > 1 { parent.height = height }

@@ -397,6 +397,16 @@ extension View {
         }
     }
 
+    /// The pointing hand while the mouse is over a link inside an AppKit view (and, for a view of text alone, the text
+    /// cursor over the rest). The view's own cursor doesn't last in a SwiftUI window, so SwiftUI is told too.
+    @ViewBuilder func linkCursor(_ isOverLink: Bool, overText: Bool = false) -> some View {
+        if #available(macOS 15.0, *) {
+            pointerStyle(isOverLink ? .link : overText ? .horizontalText : nil)
+        } else {
+            self
+        }
+    }
+
     /// The text cursor over a place to type, before it's clicked into as well as after (a text field only shows it
     /// itself once it's being edited).
     @ViewBuilder func textCursor() -> some View {

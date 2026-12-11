@@ -170,6 +170,7 @@ private struct ExpandedMessage: View {
     let mail: MailViewModel
     let message: MailMessage
     @State private var bodyHeight: CGFloat = 60
+    @State private var isOverLink = false
     @State private var showsDetails = false
     @Environment(\.colorScheme) private var colorScheme
 
@@ -253,9 +254,11 @@ private struct ExpandedMessage: View {
                     .padding(.top, 8)
                 }
                 let onCard = colorScheme == .dark && !(message.htmlBody?.isEmpty ?? true)
-                MessageBodyView(message: message, loadsRemoteImages: mail.showsImages(for: message), cache: mail.remoteContentCache, height: $bodyHeight) { url in
+                MessageBodyView(message: message, loadsRemoteImages: mail.showsImages(for: message), cache: mail.remoteContentCache, height: $bodyHeight,
+                                isOverLink: $isOverLink) { url in
                     app.handleMailto(url)
                 }
+                .linkCursor(isOverLink)
                 .frame(height: bodyHeight)
                 .padding(onCard ? 14 : 0)
                 .background(RoundedRectangle(cornerRadius: 10).fill(onCard ? Color.white : .clear))

@@ -153,14 +153,12 @@ struct EventDetailsView: View {
                     .font(.pm(13))
                     .foregroundStyle(Theme.textPrimary)
                     .help("Show in Maps")
+                    .linkCursor(true)
                 }
             }
             if let notes = event.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
                 row(icon: "text.alignleft") {
-                    Text(event.notesHTML.map(RichNotes.attributed(fromHTML:)) ?? LinkedText.attributed(notes))
-                        .font(.pm(12.5)).foregroundStyle(Theme.textPrimary).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxHeight: 180)
+                    EventNotesText(text: RichNotes.shown(notes, html: event.notesHTML))
                 }
             }
             if !event.reminderMinutes.isEmpty {
@@ -338,20 +336,5 @@ struct EventDetailsView: View {
         guard let service = NSSharingService(named: .composeMessage) else { return }
         service.recipients = guests.filter { !$0.address.isSameMailbox(as: model.account.email) }.map(\.address.email)
         service.perform(withItems: [event.title])
-    }
-}
-
-/// Text with its web addresses made into links.
-enum LinkedText {
-    static func attributed(_ text: String) -> AttributedString {
-        var result = AttributedString(text)
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
-        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let range = Range(match.range, in: text), let url = match.url,
-                  let lower = AttributedString.Index(range.lowerBound, within: result),
-                  let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
-            result[lower..<upper].link = url
-        }
-        return result
     }
 }
