@@ -59,9 +59,10 @@ struct QuickEventEditor: View {
         }
         .padding(18)
         .frame(width: 440)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surfaceRaised))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.divider))
-        .shadow(color: .black.opacity(0.22), radius: 18, y: 6)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.surfaceRaised.opacity(0.85)))
+        .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.surfaceRaised.opacity(0.5))
+            .shadow(color: .black.opacity(0.22), radius: 18, y: 6))
         .onAppear { DispatchQueue.main.async { titleFocused = true } }
         .confirmationDialog("Save recurring event", isPresented: $asksScope) {
             Button("This event") { model.saveQuickDraft(value, scope: .thisEvent) }

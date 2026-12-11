@@ -64,7 +64,6 @@ struct CustomTimePicker: View {
         }
         .padding(16)
         .frame(width: 300)
-        .background(Theme.surfaceRaised)
     }
 }
 

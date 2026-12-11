@@ -343,7 +343,6 @@ private struct MessageDetails: View {
         .foregroundStyle(Theme.textPrimary)
         .padding(16)
         .frame(maxWidth: 480)
-        .background(Theme.surfaceRaised)
     }
 
     private func row(_ label: String, _ addresses: [MailAddress]) -> some View {

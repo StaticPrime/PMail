@@ -26,7 +26,7 @@ struct RootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
+        .background { WindowBackdrop().ignoresSafeArea() }
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .bottomTrailing) { ComposeDock(app: app) }
         .overlay(alignment: .bottomLeading) { ToastView(app: app) }
@@ -87,6 +87,8 @@ struct TopBar: View {
                            iconSize: 17) {
                     withAnimation(.easeInOut(duration: 0.2)) { app.isSidebarExpanded.toggle() }
                 }
+                .glass(in: Circle(), interactive: true)
+                .padding(.trailing, 6)
             }
             HStack(spacing: 6) {
                 Image(nsImage: NSApp.applicationIconImage)
@@ -105,10 +107,15 @@ struct TopBar: View {
                     .frame(maxWidth: 720)
             }
             Spacer(minLength: 12)
-            IconButton(symbol: "questionmark.circle", help: "Keyboard shortcuts", size: 40, iconSize: 18) { app.sheet = .shortcuts }
-            IconButton(symbol: "gearshape", help: "Settings", size: 40, iconSize: 18) {
-                (NSApp.delegate as? AppDelegate)?.showSettings(nil)
+            HStack(spacing: 2) {
+                IconButton(symbol: "questionmark.circle", help: "Keyboard shortcuts", size: 38, iconSize: 18) { app.sheet = .shortcuts }
+                IconButton(symbol: "gearshape", help: "Settings", size: 38, iconSize: 18) {
+                    (NSApp.delegate as? AppDelegate)?.showSettings(nil)
+                }
             }
+            .padding(.horizontal, 3)
+            .padding(.vertical, 1)
+            .glass(in: Capsule())
             if app.current != nil {
                 AccountButton(app: app)
                     .padding(.leading, 6)
@@ -146,8 +153,7 @@ struct SearchField: View {
         }
         .padding(.horizontal, 6)
         .frame(height: 44)
-        .background(Capsule().fill(focused ? Theme.searchFieldFocused : Theme.searchField))
-        .shadow(color: .black.opacity(focused ? 0.18 : 0), radius: focused ? 3 : 0, y: 1)
+        .glass(in: Capsule(), tint: focused ? Theme.searchFieldFocused : nil)
         .onChange(of: app.searchFocusRequest) { focused = true }
         .onChange(of: app.searchText) { _, text in
             // Calendars and contacts filter as you type; mail searches the server when you press Return.
@@ -172,16 +178,20 @@ struct AppRail: View {
     let session: AccountSession
 
     var body: some View {
-        VStack(spacing: 12) {
-            ForEach(AppModel.Module.allCases) { module in
-                RailItem(module: module, isSelected: app.module == module,
-                         badge: module == .mail ? session.mail.unreadInbox : 0) {
-                    app.show(module)
+        VStack(spacing: 0) {
+            VStack(spacing: 12) {
+                ForEach(AppModel.Module.allCases) { module in
+                    RailItem(module: module, isSelected: app.module == module,
+                             badge: module == .mail ? session.mail.unreadInbox : 0) {
+                        app.show(module)
+                    }
                 }
             }
+            .padding(.vertical, 10)
+            .frame(width: 64)
+            .glass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             Spacer()
         }
-        .padding(.top, 4)
         .frame(width: 72)
         .onChange(of: app.sync?.totalUnread ?? session.mail.unreadInbox, initial: true) { _, unread in
             // Unread mail in every account's inbox.
@@ -314,8 +324,8 @@ struct ToastView: View {
             }
             .padding(.horizontal, 18)
             .frame(minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.toast))
-            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.toast.opacity(0.88)))
+            .glass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .padding(.leading, 24)
             .padding(.bottom, 24)
             .frame(maxWidth: 560, alignment: .leading)

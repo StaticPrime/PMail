@@ -219,7 +219,6 @@ struct EventDetailsView: View {
         .padding(.top, 8)
         .padding(.bottom, 16)
         .frame(width: 440)
-        .background(Theme.surfaceRaised)
         #if DEBUG
         // `-PMConfirmDelete YES` asks about deleting the event showing.
         .onAppear { if UserDefaults.standard.bool(forKey: "PMConfirmDelete") { confirmsDelete = true } }

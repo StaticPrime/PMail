@@ -74,11 +74,23 @@ private struct CalendarHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            OutlinePillButton(title: "Today") { model.goToday() }
-                .help(model.formatting.eventTime(start: model.today(), end: model.today(), isAllDay: true))
-                .padding(.trailing, 6)
-            IconButton(symbol: "chevron.left", help: "Previous \(model.mode == .month ? "month" : model.mode == .day ? "day" : "week")") { model.step(-1) }
-            IconButton(symbol: "chevron.right", help: "Next \(model.mode == .month ? "month" : model.mode == .day ? "day" : "week")") { model.step(1) }
+            Button { model.goToday() } label: {
+                Text("Today")
+                    .font(.pm(13, .medium))
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 36)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .glass(in: Capsule(), interactive: true)
+            .help(model.formatting.eventTime(start: model.today(), end: model.today(), isAllDay: true))
+            .padding(.trailing, 6)
+            HStack(spacing: 0) {
+                IconButton(symbol: "chevron.left", help: "Previous \(model.mode == .month ? "month" : model.mode == .day ? "day" : "week")") { model.step(-1) }
+                IconButton(symbol: "chevron.right", help: "Next \(model.mode == .month ? "month" : model.mode == .day ? "day" : "week")") { model.step(1) }
+            }
+            .glass(in: Capsule())
             Text(model.title)
                 .font(.pm(22))
                 .foregroundStyle(Theme.textPrimary)
@@ -97,10 +109,10 @@ private struct CalendarHeader: View {
                 .foregroundStyle(Theme.textSecondary)
                 .padding(.horizontal, 16)
                 .frame(height: 36)
-                .overlay(Capsule().strokeBorder(Theme.textTertiary.opacity(0.6)))
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .glass(in: Capsule(), interactive: true)
             .background(MenuAnchor(menu: modeMenu))
             .fixedSize()
             .help("Day (D), Week (W), Month (M) or Schedule (A)")

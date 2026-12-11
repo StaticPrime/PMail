@@ -53,9 +53,9 @@ struct BigActionButton: View {
             .foregroundStyle(Theme.onCompose)
             .padding(.horizontal, collapsed ? 0 : 20)
             .frame(width: collapsed ? 56 : nil, height: 56)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.compose))
+            .glass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Theme.compose, interactive: true)
             .shadow(color: .black.opacity(hovering ? 0.22 : 0), radius: hovering ? 3 : 0, y: hovering ? 1.5 : 0)
-            .contentShape(RoundedRectangle(cornerRadius: 16))
+            .contentShape(RoundedRectangle(cornerRadius: 20))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -341,15 +341,18 @@ struct CheckBox: View {
     }
 }
 
-/// The white rounded panel the lists and pages sit on.
+/// The white rounded panel the lists and pages sit on, solid so they read well, floating on the window's glass.
 struct Panel<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         content()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.divider.opacity(0.6), lineWidth: 0.5))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.surface)
+                .shadow(color: .black.opacity(0.08), radius: 10, y: 3))
     }
 }
 

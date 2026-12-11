@@ -102,9 +102,13 @@ enum DebugLaunchOptions {
     /// `-PMContact 2` and `-PMContactEditor YES`; `-PMAddAccount YES` (or `google`, `microsoft`, `icloud`, `other`), with
     /// `-PMFoundSettings YES` (or `provider`) showing settings found for a made-up address in Other's lookup;
     /// `-PMAccountMenu YES`, `-PMSettings YES`, `-PMShowAbout YES`, `-PMShortcuts YES`, `-PMCollapsed YES`;
-    /// `-PMWindowWidth`/`-PMWindowHeight` size the window.
+    /// `-PMWindowWidth`/`-PMWindowHeight` size the window; `-PMAppearance dark` (or `light`) shows it that way whatever
+    /// the Mac's own, and `-PMFrostedGlass YES` with the glass of macOS 14 and 15.
     static func setUp(_ delegate: AppDelegate) {
         let app = delegate.app!
+        if let appearance = defaults.string(forKey: "PMAppearance") {
+            NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+        }
         if let window = delegate.windowController?.window {
             let width = defaults.double(forKey: "PMWindowWidth"), height = defaults.double(forKey: "PMWindowHeight")
             if width > 0 || height > 0 {

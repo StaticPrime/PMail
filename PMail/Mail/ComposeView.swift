@@ -107,19 +107,23 @@ struct ComposeWindow: View {
                     sendBar
                 }
                 .frame(height: model.isExpanded ? 680 : 500)
+                // Nearly solid, so what's being written reads over whatever is behind; the header is glass.
+                .background(Theme.surfaceRaised.opacity(0.94))
             }
         }
         .frame(width: model.isMinimized ? 280 : (model.isExpanded ? 860 : 560))
-        .background(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 12)
-            .fill(Theme.surfaceRaised))
-        .overlay(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 12)
-            .strokeBorder(dropTargeted ? Theme.accent : .clear, lineWidth: 2))
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 12))
-        .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
+        .overlay(shape.strokeBorder(dropTargeted ? Theme.accent : .clear, lineWidth: 2))
+        .clipShape(shape)
+        .glass(in: shape)
+        .background(shape.fill(Theme.surfaceRaised.opacity(0.5)).shadow(color: .black.opacity(0.28), radius: 14, y: 4))
         .dropDestination(for: URL.self) { urls, _ in
             model.attach(urls.filter(\.isFileURL))
             return true
         } isTargeted: { dropTargeted = $0 }
+    }
+
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous)
     }
 
     private var header: some View {
@@ -137,7 +141,7 @@ struct ComposeWindow: View {
         .padding(.leading, 16)
         .padding(.trailing, 6)
         .frame(height: 40)
-        .background(Theme.composeHeader)
+        .background(Theme.composeHeader.opacity(0.5))
         .contentShape(Rectangle())
         .onTapGesture { if model.isMinimized { model.isMinimized = false } }
     }

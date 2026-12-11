@@ -49,7 +49,7 @@ struct AccountMenu: View {
                     app.sheet = .addAccount(nil)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface))
+            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface.opacity(0.6)))
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .padding(.top, 18)
             Text("No ads, no tracking.")
@@ -59,7 +59,6 @@ struct AccountMenu: View {
         }
         .padding(18)
         .frame(width: 380)
-        .background(Theme.canvas)
     }
 }
 
