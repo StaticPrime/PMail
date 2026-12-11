@@ -541,6 +541,13 @@ actor SampleCalendarService: CalendarService {
         events.append(event)
     }
 
+    func withdraw(_ invitation: Invitation) async throws -> Bool {
+        guard emailsInvitations, invitation.method == .request else { return false }
+        let count = events.count
+        events.removeAll { $0.uid == invitation.uid && ($0.myResponse ?? .needsAction) == .needsAction }
+        return events.count < count
+    }
+
     func invitationText(for event: CalendarEvent, method: Invitation.Method, attendees: [MailAddress]?) async throws -> String? {
         guard emailsInvitations || invitesNoOne.withLock({ $0 }) else { return nil }
         let document = ICalendar.document(for: event, ownerEmail: account.email)

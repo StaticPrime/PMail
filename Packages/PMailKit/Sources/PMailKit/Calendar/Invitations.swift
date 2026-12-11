@@ -171,6 +171,26 @@ public enum InvitationText {
         calendar.components.first { $0.name == "VEVENT" }?.property("ORGANIZER")?.parameter("SCHEDULE-AGENT")?.uppercased() == "CLIENT"
     }
 
+    /// Whether a copy is still an invitation as it came: from this organizer, to the owner, who hasn't answered it for
+    /// any of its times. Only such a copy goes when the invitation's email turns out to be spam.
+    static func awaitsAnswer(_ calendar: ICalendarComponent, of owner: String, from organizer: MailAddress?) -> Bool {
+        let theirs = self.organizer(of: calendar)
+        let sameOrganizer = switch (theirs, organizer) {
+        case let (theirs?, sender?): ICalendarEventProperties.isSameMailbox(theirs.email, sender.email)
+        case (nil, nil): true
+        default: false
+        }
+        guard sameOrganizer, !(theirs.map { ICalendarEventProperties.isSameMailbox($0.email, owner) } ?? false),
+              hasGuest(owner, in: calendar) else { return false }
+        return calendar.components.filter { $0.name == "VEVENT" }.allSatisfy { event in
+            event.properties("ATTENDEE").allSatisfy { line in
+                guard let address = ICalendarEventProperties.address(of: line),
+                      ICalendarEventProperties.isSameMailbox(address.email, owner) else { return true }
+                return (line.parameter("PARTSTAT")?.uppercased() ?? "NEEDS-ACTION") == "NEEDS-ACTION"
+            }
+        }
+    }
+
     /// Whether an address is one of the calendar's guests (not its organizer).
     static func hasGuest(_ email: String, in calendar: ICalendarComponent) -> Bool {
         calendar.components.contains { component in

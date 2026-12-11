@@ -617,7 +617,111 @@ enum SelfTest {
         step {
             let service = (session.services.calendar as? CalendarWithTasks)?.calendars as? SampleCalendarService
             check(read { await service?.allEvents.contains { $0.uid == "picnic@example.com" } } == false, "and deleting it takes it off")
-            service?.emailing.withLock { $0 = false }
+        }
+        // Whether the invitation was on the calendar, and could go there: as marked junk, in the spam folder, as neither.
+        let fromSpam = Recorded<(added: Bool, allowed: Bool)>()
+        step {
+            let service = (session.services.calendar as? CalendarWithTasks)?.calendars as? SampleCalendarService
+            guard let service, let mailService = sampleMail, let sync = app.sync else { return check(false, "an invitation can arrive as spam") }
+            let start = AppClock.now().addingTimeInterval(5 * 86_400)
+            let text = Self.invitation(uid: "prize@example.com", title: "Self-test prize draw", start: start, end: start.addingTimeInterval(3_600),
+                                       organizer: "winner@example.com", guest: session.account.email)
+            let file = Attachment(id: "invite", filename: "invite.ics", mimeType: "text/calendar", size: text.utf8.count, data: Data(text.utf8))
+            let sender = MailAddress(name: "Prize Team", email: "winner@example.com")
+            let now = AppClock.now()
+            Task {
+                let id = await mailService.deliver(from: sender, subject: "Invitation: Self-test prize draw", text: "You won!",
+                                                   attachments: [file], at: now)
+                guard var summary = await mailService.summary(id: id) else { return }
+                let marks = session.storage.junkMarks
+                @MainActor func look() async {
+                    await sync.takeInInvitations(from: [summary], in: session)
+                    let added = await service.allEvents.contains { $0.uid == "prize@example.com" }
+                    fromSpam.values.append((added, await session.mail.allowsOnCalendar(summary)))
+                }
+                await marks.mark([summary], as: .junk)
+                await look()
+                await marks.clear([summary])
+                try? await mailService.perform(.markSpam, on: [summary])
+                summary = await mailService.summary(id: id) ?? summary
+                let inSpam = await session.mail.allowsOnCalendar(summary)
+                fromSpam.values.append((false, inSpam))
+                // Out of spam, it does go on: so the checks above stopped something.
+                try? await mailService.perform(.notSpam, on: [summary])
+                summary = await mailService.summary(id: id) ?? summary
+                await look()
+                try? await mailService.perform(.deleteForever, on: [summary])
+                if let event = await service.allEvents.first(where: { $0.uid == "prize@example.com" }) {
+                    try? await service.delete(event, scope: .allEvents)
+                }
+            }
+            wait("the invitations that came as spam") { fromSpam.values.count == 3 }
+        }
+        step {
+            let service = (session.services.calendar as? CalendarWithTasks)?.calendars as? SampleCalendarService
+            let found = fromSpam.values
+            guard found.count == 3 else { return check(false, "invitations that came as spam are looked at", "\(found.count)") }
+            check(!found[0].added && !found[0].allowed, "an invitation in mail marked as junk stays off the calendar", "\(found[0])")
+            check(!found[1].allowed, "and so does one in the spam folder", "\(found[1])")
+            check(found[2].added && found[2].allowed, "but not one that's out of spam", "\(found[2])")
+        }
+        // Reported as spam once its event is on the calendar: one still waiting for an answer, and one answered.
+        let reported = Recorded<MessageSummary>()
+        let calendarUIDs = { () -> Set<String> in
+            let service = (session.services.calendar as? CalendarWithTasks)?.calendars as? SampleCalendarService
+            return read { Set(await service?.allEvents.compactMap(\.uid) ?? []) } ?? []
+        }
+        step {
+            let service = (session.services.calendar as? CalendarWithTasks)?.calendars as? SampleCalendarService
+            guard let service, let mailService = sampleMail, let sync = app.sync else { return check(false, "an invitation can be reported") }
+            let start = AppClock.now().addingTimeInterval(6 * 86_400)
+            let files = ["garden", "dinner"].map { name in
+                let text = Self.invitation(uid: "\(name)@example.com", title: "Self-test \(name) party", start: start,
+                                           end: start.addingTimeInterval(3_600), organizer: "host@example.com", guest: session.account.email)
+                return Attachment(id: "invite", filename: "invite.ics", mimeType: "text/calendar", size: text.utf8.count, data: Data(text.utf8))
+            }
+            let now = AppClock.now()
+            Task {
+                var arrived: [MessageSummary] = []
+                for file in files {
+                    let id = await mailService.deliver(from: MailAddress(email: "host@example.com"), subject: "Self-test party invitation",
+                                                       text: "Do come.", attachments: [file], at: now)
+                    if let summary = await mailService.summary(id: id) { arrived.append(summary) }
+                }
+                await sync.takeInInvitations(from: arrived, in: session)
+                if let dinner = await service.allEvents.first(where: { $0.uid == "dinner@example.com" }) {
+                    try? await service.respond(to: dinner, with: .accepted)
+                }
+                reported.values = arrived
+            }
+            wait("two invitations on the calendar") { reported.values.count == 2 }
+        }
+        step {
+            check(reported.values.count == 2 && calendarUIDs().isSuperset(of: ["garden@example.com", "dinner@example.com"]),
+                  "invitations in the inbox go on the calendar")
+            mail.undoDelay = 0.2
+            for summary in reported.values.reversed() { mail.perform(.markSpam, onMessage: summary) }
+            wait("the reported invitation off the calendar") { !calendarUIDs().contains("garden@example.com") }
+        }
+        step {
+            check(!calendarUIDs().contains("garden@example.com"), "reporting an invitation as spam takes its event off the calendar")
+            check(calendarUIDs().contains("dinner@example.com"), "but not one already answered")
+            let service = (session.services.calendar as? CalendarWithTasks)?.calendars as? SampleCalendarService
+            guard let service, let mailService = sampleMail else { return }
+            let ids = reported.values.map(\.id)
+            Task {
+                for id in ids {
+                    if let summary = await mailService.summary(id: id) { try? await mailService.perform(.deleteForever, on: [summary]) }
+                }
+                if let dinner = await service.allEvents.first(where: { $0.uid == "dinner@example.com" }) {
+                    try? await service.delete(dinner, scope: .allEvents)
+                }
+                reported.values = []
+            }
+            wait("the reported invitations cleared away") { reported.values.isEmpty }
+        }
+        step {
+            ((session.services.calendar as? CalendarWithTasks)?.calendars as? SampleCalendarService)?.emailing.withLock { $0 = false }
         }
         step {
             // A calendar server on an IMAP/POP account that keeps meetings without inviting anyone: PMail emails the

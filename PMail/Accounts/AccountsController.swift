@@ -73,6 +73,13 @@ struct AccountStorage {
         contactChanges = PendingChanges(file: folder.appendingPathComponent(Self.contactChangesFile))
         waitingDrafts = PendingChanges(file: folder.appendingPathComponent(Self.waitingDraftsFile))
     }
+
+    /// Whether a message is on record as spam wherever it is: marked as junk or as from a blocked sender, or flagged by
+    /// HealthyPaws as phishing.
+    func holdsAsSpam(_ message: MessageSummary) async -> Bool {
+        if await junkMarks.marks(for: [message])[message.id] != nil { return true }
+        return await phishingChecks.results(for: [message])[message.id]?.warning != nil
+    }
 }
 
 /// An account with its services and what each part of the window shows for it. Switching accounts swaps the whole

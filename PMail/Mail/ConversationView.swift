@@ -358,6 +358,8 @@ private struct MessageDetails: View {
 /// A calendar invitation in a message: the event, who sent it and Going? Yes, No or Maybe (the answer goes to the
 /// organizer), or that it was cancelled, or a guest's answer.
 private struct InvitationCard: View {
+    static let spamNote = "This email is spam, so PMail leaves your calendar as it is."
+
     let app: AppModel
     let mail: MailViewModel
     let message: MailMessage
@@ -373,10 +375,12 @@ private struct InvitationCard: View {
                 Color.clear.frame(height: 0)
             }
         }
-        .task(id: message.id) {
+        // Again once it's no longer spam (Not Spam, Not Junk).
+        .task(id: [message.id, String(mail.isSpam(message.summary))]) {
             invitation = await load()
-            // An invitation for the account goes on its calendar as it's read, if it isn't there yet.
-            if let invitation { await mail.session?.calendar.takeIn(invitation) }
+            // An invitation for the account goes on its calendar as it's read, if it isn't there yet. Never from spam.
+            guard let invitation, await mail.allowsOnCalendar(message.summary) else { return }
+            await mail.session?.calendar.takeIn(invitation)
         }
     }
 
@@ -427,6 +431,9 @@ private struct InvitationCard: View {
                 ?? address.email
         } ?? "The organizer"
         switch invitation.method {
+        // No answering spam: that would put it on the calendar, and tell its sender the address is read.
+        case _ where mail.isSpam(message.summary):
+            Text(Self.spamNote).font(.pm(12)).foregroundStyle(Theme.textSecondary)
         case .request where !(invitation.organizer?.isSameMailbox(as: mail.account.email) ?? false):
             let current = calendar.currentAnswer(to: invitation)
             VStack(alignment: .leading, spacing: 8) {
@@ -539,6 +546,10 @@ private struct AttachmentStrip: View {
     /// Shows a calendar file's event in PMail's calendar (taking an invitation for the account in first), rather than
     /// handing the file to another calendar app.
     private func showInCalendar(_ attachment: Attachment) async {
+        guard await mail.allowsOnCalendar(message.summary) else {
+            app.show(InvitationCard.spamNote)
+            return
+        }
         guard let data = await data(for: attachment), let calendar = mail.session?.calendar,
               let invitation = Invitation.read(data, ownerEmail: mail.account.email) else {
             app.show("PMail couldn’t read the event in “\(attachment.filename)”.")

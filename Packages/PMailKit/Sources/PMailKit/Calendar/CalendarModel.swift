@@ -541,6 +541,10 @@ public protocol CalendarService: AnyObject, Sendable {
     /// answer on an event of the owner's. `invitationText(for:method: .reply…)` then gives the answer to email, where PMail sends it.
     func receive(_ invitation: Invitation) async throws
 
+    /// Takes back an invitation whose email turned out to be spam: the event PMail put on the calendar for it goes,
+    /// while it's still waiting for an answer, and no one is sent anything. True when it did.
+    func withdraw(_ invitation: Invitation) async throws -> Bool
+
     // Undo: an event put back exactly as its calendar had it before PMail changed or deleted it.
 
     /// The event's data as its calendar keeps it now, for Undo to put back (`restore`); nil where a calendar can't put
@@ -616,4 +620,6 @@ extension CalendarService {
     public func invitationText(for event: CalendarEvent, method: Invitation.Method, attendees: [MailAddress]?) async throws -> String? { nil }
 
     public func receive(_ invitation: Invitation) async throws {}
+
+    public func withdraw(_ invitation: Invitation) async throws -> Bool { false }
 }

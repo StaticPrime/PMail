@@ -422,13 +422,10 @@ final class MailViewModel {
         connectionTrouble = false
         let waiting = waitingForNetwork
         waitingForNetwork = []
-        let service = self.service
-        let drafts = storage.waitingDrafts
         Task {
             for item in waiting {
                 do {
-                    try await Self.apply(item, with: service, drafts: drafts)
-                    learn(from: item)
+                    try await carryOut(item)
                 } catch {
                     app?.report(error, doing: "That change")
                 }
@@ -1036,8 +1033,7 @@ final class MailViewModel {
         committing[id] = item
         defer { committing[id] = nil }
         do {
-            try await Self.apply(item, with: service, drafts: storage.waitingDrafts)
-            learn(from: item)
+            try await carryOut(item)
             if item.discardsDrafts {
                 draftsChanged()
                 // The server's copies that drafts kept on this Mac were to replace go now, when it can be reached.
@@ -1071,18 +1067,15 @@ final class MailViewModel {
     func flushPendingActions() {
         let items = Array(pending.values)
         pending.removeAll()
-        let service = self.service
-        let drafts = storage.waitingDrafts
         for item in items {
             item.task?.cancel()
-            Task { [weak self] in
+            Task {
                 do {
-                    try await Self.apply(item, with: service, drafts: drafts)
-                    self?.learn(from: item)
+                    try await carryOut(item)
                 } catch where Self.isConnectionProblem(error) {
-                    self?.waitingForNetwork.append(item)
+                    waitingForNetwork.append(item)
                 } catch {
-                    self?.app?.report(error, doing: "That change")
+                    app?.report(error, doing: "That change")
                 }
             }
         }
@@ -1095,7 +1088,7 @@ final class MailViewModel {
         waitingForNetwork.removeAll()
         for item in items {
             item.task?.cancel()
-            if (try? await Self.apply(item, with: service, drafts: storage.waitingDrafts)) != nil { learn(from: item) }
+            try? await carryOut(item)
         }
     }
 
@@ -1211,6 +1204,42 @@ final class MailViewModel {
 
     /// Sends a waiting action to the server: thrown-away drafts are deleted as drafts (one kept on this Mac goes from
     /// there, and the server's copy it was to replace waits to be deleted), anything else is the action.
+    /// Sends a filing action to the server and learns from it. Mail going to the spam folder takes with it the events
+    /// PMail added for its invitations.
+    private func carryOut(_ item: PendingAction) async throws {
+        // Read before the move, which can change the messages' IDs.
+        let invitations = filesAsSpam(item.action) ? await invitations(in: item.messages) : []
+        try await Self.apply(item, with: service, drafts: storage.waitingDrafts)
+        learn(from: item)
+        if !invitations.isEmpty { await session?.calendar.withdraw(invitations) }
+    }
+
+    private func filesAsSpam(_ action: MailAction) -> Bool {
+        switch action {
+        case .markSpam: true
+        case let .move(target): target == folder(role: .spam)?.id
+        default: false
+        }
+    }
+
+    /// The invitations in some messages, where the calendar is one PMail adds emailed invitations to. Their files are
+    /// only read to find what to take off it, so they don't wait on HealthyPaws.
+    private func invitations(in messages: [MessageSummary]) async -> [Invitation] {
+        guard session?.services.calendar.takesInEmailedInvitations == true else { return [] }
+        var found: [Invitation] = []
+        for summary in messages where summary.isInvitation == true || summary.hasAttachments {
+            guard let message = try? await service.loadMessage(summary) else { continue }
+            for file in message.attachments where Invitation.isCalendarFile(mimeType: file.mimeType, filename: file.filename) {
+                var data = file.data
+                if data == nil { data = try? await service.loadAttachment(file, in: summary) }
+                guard let data, let invitation = Invitation.read(data, ownerEmail: account.email) else { continue }
+                found.append(invitation)
+                break
+            }
+        }
+        return found
+    }
+
     private static func apply(_ item: PendingAction, with service: any MailService, drafts: PendingChanges<WaitingDraft>) async throws {
         if item.discardsDrafts {
             for draft in item.messages {
@@ -1451,8 +1480,8 @@ final class MailViewModel {
     private(set) var junkMarks: [String: JunkMarks.Mark] = [:]
     /// Messages showing that HealthyPaws flagged as phishing, with why, by message ID.
     private(set) var phishingWarnings: [String: String] = [:]
-    /// Messages being checked for phishing now.
-    @ObservationIgnored private var screening: Set<String> = []
+    /// The checks for phishing under way, by message ID.
+    @ObservationIgnored private var screening: [String: Task<Void, Never>] = [:]
 
     func refreshJunkMarks() {
         let summaries = conversations.flatMap(\.messages) + openMessages.map(\.summary)
@@ -1509,16 +1538,15 @@ final class MailViewModel {
         // Not what the account sent, or what's already in the spam folder or the Trash.
         let elsewhere = Set([FolderRole.sent, .drafts, .spam, .trash].compactMap { folder(role: $0)?.id })
         let summaries = messages.map(\.summary).filter { summary in
-            !screening.contains(summary.id) && !elsewhere.contains(summary.folderID ?? "")
+            screening[summary.id] == nil && !elsewhere.contains(summary.folderID ?? "")
                 && elsewhere.isDisjoint(with: summary.labelIDs)
         }
         guard !summaries.isEmpty, currentFolder?.role != .spam, currentFolder?.role != .trash else { return }
         let ids = Set(summaries.map(\.id))
-        screening.formUnion(ids)
         let sources = Dictionary(messages.compactMap { message in message.rawSource.map { (message.id, $0) } },
                                  uniquingKeysWith: { first, _ in first })
-        Task {
-            defer { screening.subtract(ids) }
+        let check = Task {
+            defer { for id in ids { screening[id] = nil } }
             let trusted = await healthyPaws.trustedSenders(among: Array(app.accounts.sessions.values))
             let flagged = await healthyPaws.screen(summaries, in: session, trusted: trusted, sources: sources).map(\.message)
             guard !flagged.isEmpty else { return }
@@ -1528,6 +1556,7 @@ final class MailViewModel {
                          note: "That looks like phishing, so it was moved to \(spamFolderName).", learns: false)
             }
         }
+        for id in ids { screening[id] = check }
     }
 
     /// A message HealthyPaws flagged isn't phishing: its warning goes, its sender isn't checked again, and from the spam
@@ -1557,6 +1586,19 @@ final class MailViewModel {
         if currentFolder?.role == .spam { return true }
         guard let spam = folder(role: .spam)?.id else { return false }
         return message.folderID == spam || message.labelIDs.contains(spam)
+    }
+
+    /// Whether a message showing is spam: in the spam folder, or marked as junk, as from a blocked sender or as phishing.
+    func isSpam(_ message: MessageSummary) -> Bool {
+        isInSpam(message) || junkMarks[message.id] != nil || phishingWarnings[message.id] != nil
+    }
+
+    /// Whether a message's invitation may change the calendar: never one from spam. A check of it for phishing that's
+    /// under way is waited for, and what's on record is read, as the marks showing may not have been yet.
+    func allowsOnCalendar(_ message: MessageSummary) async -> Bool {
+        await screening[message.id]?.value
+        if isInSpam(message) { return false }
+        return await !storage.holdsAsSpam(message)
     }
 
     /// Senders marked as not spam aren't checked for phishing.

@@ -722,6 +722,29 @@ public actor CalDAVCalendarService: CalendarService {
         }
     }
 
+    /// Only PMail's own copy goes, the one it made from the email and answers by email: never one the server or another
+    /// app put there.
+    public func withdraw(_ invitation: Invitation) async throws -> Bool {
+        guard invitation.method == .request else { return false }
+        var attempt = 0
+        while true {
+            guard let found = try await resource(withUID: invitation.uid, near: invitation.event.start),
+                  InvitationText.isAnsweredByEmail(found.calendar) else { return false }
+            var known = found.calendar
+            if isICloud { Self.recognizeOwner(in: &known, owner: ownerEmail, identity: await ownerIdentity()) }
+            guard InvitationText.awaitsAnswer(known, of: ownerEmail, from: invitation.organizer) else { return false }
+            do {
+                try await client.delete(found.url, ifMatch: found.etag, extraHeaders: ["Schedule-Reply": "F"])
+            } catch where Self.isConflict(error) && attempt < Self.conflictRetries {
+                attempt += 1
+                continue
+            }
+            resources[found.url.path(percentEncoded: true)] = nil
+            pathsByUID[invitation.uid] = nil
+            return true
+        }
+    }
+
     /// A calendar's copy of an event, found by its UID: where it is, its version, and the copy as PMail last read it
     /// before (when it had, since launching), which may be older.
     struct Found {

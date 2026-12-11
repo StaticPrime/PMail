@@ -160,6 +160,10 @@ public final class CalendarWithTasks: CalendarService {
         try await calendars.receive(invitation)
     }
 
+    public func withdraw(_ invitation: Invitation) async throws -> Bool {
+        try await calendars.withdraw(invitation)
+    }
+
     /// An event's data, with the kind and declining kept for it on this Mac. Tasks and calendars from web addresses
     /// have none to put back.
     public func snapshot(of event: CalendarEvent) async -> CalendarSnapshot? {

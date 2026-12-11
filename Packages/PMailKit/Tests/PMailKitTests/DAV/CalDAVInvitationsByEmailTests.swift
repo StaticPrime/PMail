@@ -71,6 +71,37 @@ struct CalDAVInvitationsByEmailTests {
         #expect(saved.attendees.allSatisfy { !$0.invitedByEmail })
     }
 
+    // MARK: Spam
+
+    /// An emailed invitation's copy on the calendar: PMail's own (answered by email) or one something else put there.
+    private static func copy(ours: Bool, answer: String = "NEEDS-ACTION") -> String {
+        ICS.calendar("""
+        BEGIN:VEVENT
+        UID:prize@example.com
+        DTSTAMP:20261123T120000Z
+        DTSTART:20261125T150000Z
+        DTEND:20261125T160000Z
+        SUMMARY:Prize draw
+        ORGANIZER\(ours ? ";SCHEDULE-AGENT=CLIENT" : ""):mailto:winner@example.com
+        ATTENDEE;PARTSTAT=\(answer):mailto:pug@me.com
+        END:VEVENT
+        """)
+    }
+
+    @Test(arguments: [(true, "NEEDS-ACTION", true), (true, "ACCEPTED", false), (false, "NEEDS-ACTION", false)])
+    func onlyPMailsUnansweredCopyIsWithdrawn(ours: Bool, answer: String, goes: Bool) async throws {
+        let server = Server(schedules: false)
+        server.text = Self.copy(ours: ours, answer: answer)
+        let transport = serve(server)
+        transport.on("DELETE", "/123456/calendars/work/") { _ in StubTransport.Response(status: 204, body: Data(), headers: [:]) }
+        let emailed = Self.copy(ours: false).replacingOccurrences(of: "VERSION:2.0", with: "VERSION:2.0\r\nMETHOD:REQUEST")
+        let invitation = try #require(Invitation.read(Data(emailed.utf8), ownerEmail: "pug@me.com"))
+        let withdrawn = try await CalDAVTests.service(transport).withdraw(invitation)
+        #expect(withdrawn == goes)
+        let deletes = transport.sent("DELETE", "/123456/calendars/work/")
+        #expect(deletes.count == (goes ? 1 : 0))
+    }
+
     // MARK: iCloud
 
     /// iCloud, whose principal names the Apple Account's addresses: its email (marked preferred) and the account's.

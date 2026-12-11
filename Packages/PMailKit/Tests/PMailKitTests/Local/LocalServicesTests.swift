@@ -117,6 +117,48 @@ private final class TemporaryFolder {
         event = try #require(try await december(service(folder)).first)
         #expect(event.myResponse == .tentative)
     }
+
+    private func emailed(from organizer: String) throws -> Invitation {
+        let text = ICS.calendar("""
+        METHOD:REQUEST
+        BEGIN:VEVENT
+        UID:prize@example.com
+        DTSTAMP:20261123T120000Z
+        DTSTART:20261202T140000Z
+        DTEND:20261202T150000Z
+        SUMMARY:Prize draw
+        ORGANIZER:mailto:\(organizer)
+        ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com
+        END:VEVENT
+        """)
+        return try #require(Invitation.read(Data(text.utf8), ownerEmail: "me@example.com"))
+    }
+
+    @Test func anUnansweredInvitationCanBeWithdrawn() async throws {
+        let folder = TemporaryFolder()
+        let invitation = try emailed(from: "winner@example.com")
+        try await service(folder).receive(invitation)
+        #expect(try await december(service(folder)).count == 1)
+        // Someone else's invitation with the same UID takes nothing off.
+        let others = try await service(folder).withdraw(try emailed(from: "else@example.com"))
+        #expect(!others)
+        let first = try await service(folder).withdraw(invitation)
+        #expect(first)
+        #expect(try await december(service(folder)).isEmpty && folder.files().isEmpty)
+        let again = try await service(folder).withdraw(invitation)
+        #expect(!again, "nothing left to take off")
+    }
+
+    @Test func anAnsweredInvitationStaysWhenWithdrawn() async throws {
+        let folder = TemporaryFolder()
+        let invitation = try emailed(from: "winner@example.com")
+        try await service(folder).receive(invitation)
+        let event = try #require(try await december(service(folder)).first)
+        try await service(folder).respond(to: event, with: .accepted)
+        let withdrawn = try await service(folder).withdraw(invitation)
+        #expect(!withdrawn)
+        #expect(try await december(service(folder)).count == 1)
+    }
 }
 
 @Suite struct LocalContactsServiceTests {

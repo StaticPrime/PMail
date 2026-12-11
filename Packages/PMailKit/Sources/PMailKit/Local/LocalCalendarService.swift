@@ -155,6 +155,15 @@ public actor LocalCalendarService: CalendarService {
         }
     }
 
+    public func withdraw(_ invitation: Invitation) async throws -> Bool {
+        let name = LocalFileStore.fileName(for: invitation.uid, fileExtension: "ics")
+        guard invitation.method == .request, store.exists(name),
+              let calendar = ICalendarComponent.parse(try store.read(name).data).first(where: { $0.name == "VCALENDAR" }),
+              InvitationText.awaitsAnswer(calendar, of: ownerEmail, from: invitation.organizer) else { return false }
+        try store.delete(name)
+        return true
+    }
+
     // MARK: Undo
 
     /// The event's file as it is now.

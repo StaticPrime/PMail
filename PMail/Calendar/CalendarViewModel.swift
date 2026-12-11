@@ -1755,6 +1755,25 @@ final class CalendarViewModel {
         reload()
     }
 
+    /// Takes off the calendar what PMail added for invitations whose email has gone to spam: only events still waiting
+    /// for an answer, and no one is sent anything.
+    func withdraw(_ invitations: [Invitation]) async {
+        var removed: [String] = []
+        for invitation in invitations {
+            // An answer given here that the calendar may not have yet (made offline).
+            if let answer = currentAnswer(to: invitation), answer != .needsAction { continue }
+            do {
+                if try await service.withdraw(invitation) { removed.append(invitation.event.shownTitle) }
+            } catch {
+                app?.report(error, doing: "Removing the event from your calendar")
+            }
+        }
+        guard !removed.isEmpty else { return }
+        changeCount += 1
+        reload()
+        app?.show(removed.count == 1 ? "Removed “\(removed[0])” from your calendar." : "Removed \(removed.count) events from your calendar.")
+    }
+
     /// Whether an invitation says something about its event that the calendar's copy doesn't: a change since.
     static func differs(_ event: CalendarEvent, from invited: CalendarEvent) -> Bool {
         event.title != invited.title || event.start != invited.start || event.end != invited.end || event.isAllDay != invited.isAllDay

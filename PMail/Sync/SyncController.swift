@@ -225,12 +225,13 @@ final class SyncController {
 
     /// Takes the invitations, answers and cancellations in new mail into an account's calendar when its server doesn't
     /// (or it has none): an invitation for the account shows on the calendar waiting for an answer, an answer goes on
-    /// the guest, and a cancellation takes the event off.
+    /// the guest, and a cancellation takes the event off. Spam does none of that.
     func takeInInvitations(from messages: [MessageSummary], in session: AccountSession) async {
         let mail = session.services.mail
         var changed = false
         for summary in messages {
-            guard let message = try? await mail.loadMessage(summary) else { continue }
+            // Junk left in the inbox, marked, is among the new mail.
+            guard await !session.storage.holdsAsSpam(summary), let message = try? await mail.loadMessage(summary) else { continue }
             for file in message.attachments where Invitation.isCalendarFile(mimeType: file.mimeType, filename: file.filename) {
                 let data: Data?
                 if let inline = file.data { data = inline } else { data = try? await mail.loadAttachment(file, in: summary) }
