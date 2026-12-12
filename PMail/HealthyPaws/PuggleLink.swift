@@ -2,6 +2,7 @@ import Foundation
 
 // How PuggleSoft's apps ask each other things, on one Mac and nowhere else. GuardDog and PMail ask HealthyPaws to check
 // a file or a program; HealthyPaws asks GuardDog what a program has been doing, and has it cut off from the internet.
+// TidyPaws asks HealthyPaws how the Mac's protection stands, and to start a Quick Scan.
 // This needs nothing but Foundation: each app that uses it keeps a copy of this one file.
 //
 // Everything crosses as JSON, so one side can learn something new without the other being updated. It goes over XPC:
@@ -34,9 +35,12 @@ public nonisolated enum PuggleLink {
     public static let guardDogApp = "com.pugglesoft.GuardDog"
     public static let guardDogHelper = "com.pugglesoft.GuardDog.Helper"
     public static let pMailApp = "com.pugglesoft.PMail"
+    public static let tidyPawsApp = "com.pugglesoft.TidyPaws"
+    public static let tidyPawsHelper = "com.pugglesoft.TidyPaws.Helper"
 
     /// Who HealthyPaws listens to, and who it takes for GuardDog.
-    public static let healthyPawsCallers = [guardDogApp, guardDogHelper, pMailApp, healthyPawsTool]
+    public static let healthyPawsCallers = [guardDogApp, guardDogHelper, pMailApp, healthyPawsTool, tidyPawsApp,
+                                            tidyPawsHelper]
     public static let guardDogServers = [guardDogApp, guardDogHelper]
 
     /// What a code signature must say to be one of these apps, signed by `team`.
@@ -94,7 +98,8 @@ public nonisolated struct ConsentRequest: Codable, Sendable, Equatable {
     /// Replies with a `HealthyPawsStatus`.
     func status(reply: @escaping @Sendable (Data) -> Void)
     /// Says where the caller stands on working together, and hears where HealthyPaws does. `request` is a
-    /// `ConsentRequest`; replies with a `LinkConsent`. Until the answer is yes, nothing below is done for GuardDog or PMail.
+    /// `ConsentRequest`; replies with a `LinkConsent`. Until the answer is yes, nothing below is done for GuardDog, PMail
+    /// or TidyPaws.
     func consent(_ request: Data, reply: @escaping @Sendable (Data) -> Void)
     /// Checks one open file with the definition types its purpose calls for. `request` is a `ScanFileRequest`; replies
     /// with a `LinkVerdict`.
@@ -108,10 +113,14 @@ public nonisolated struct ConsentRequest: Codable, Sendable, Equatable {
     /// Remembers an open file as fine, by what's in it, so it isn't flagged again until it changes. Asked only when the
     /// person says so. `request` is a `MarkSafeRequest`; replies with a `LinkAnswer`.
     func markSafe(_ file: FileHandle, request: Data, reply: @escaping @Sendable (Data) -> Void)
+    /// Starts HealthyPaws' own Quick Scan, which HealthyPaws shows, records and tells of as if it had been started there.
+    /// `request` is a `QuickScanRequest`; replies with a `LinkAnswer` once the scan has started, or with why it didn't.
+    /// Asked only of a HealthyPaws whose `HealthyPawsStatus.canQuickScan` is true: an older one hasn't got it.
+    func quickScan(_ request: Data, reply: @escaping @Sendable (Data) -> Void)
 }
 
 public nonisolated enum LinkCaller: String, Codable, Sendable, CaseIterable {
-    case guardDog, pMail
+    case guardDog, pMail, tidyPaws
     /// The `healthypaws` command.
     case tool
 
@@ -119,6 +128,7 @@ public nonisolated enum LinkCaller: String, Codable, Sendable, CaseIterable {
         switch self {
         case .guardDog: "GuardDog"
         case .pMail: "PMail"
+        case .tidyPaws: "TidyPaws"
         case .tool: "The healthypaws command"
         }
     }
@@ -133,16 +143,49 @@ public nonisolated struct HealthyPawsStatus: Codable, Sendable, Equatable {
     public var definitionsDate: Date?
     public var definitionsCheckedAt: Date?
     public var fullDiskAccess: Bool
+    /// Whether it takes `quickScan`. Nil from a HealthyPaws from before it did.
+    public var canQuickScan: Bool?
+    /// Whether a scan is under way now.
+    public var isScanning: Bool?
+    /// The last scan that finished, of any kind.
+    public var lastScan: LinkScanSummary?
+    /// Threats found and not yet dealt with, in HealthyPaws or elsewhere.
+    public var openThreats: Int?
 
     public init(version: String, protectionOn: Bool, isReady: Bool, definitionsDate: Date? = nil,
-                definitionsCheckedAt: Date? = nil, fullDiskAccess: Bool = false) {
+                definitionsCheckedAt: Date? = nil, fullDiskAccess: Bool = false, canQuickScan: Bool? = nil,
+                isScanning: Bool? = nil, lastScan: LinkScanSummary? = nil, openThreats: Int? = nil) {
         self.version = version
         self.protectionOn = protectionOn
         self.isReady = isReady
         self.definitionsDate = definitionsDate
         self.definitionsCheckedAt = definitionsCheckedAt
         self.fullDiskAccess = fullDiskAccess
+        self.canQuickScan = canQuickScan
+        self.isScanning = isScanning
+        self.lastScan = lastScan
+        self.openThreats = openThreats
     }
+}
+
+/// A scan HealthyPaws finished, summed up.
+public nonisolated struct LinkScanSummary: Codable, Sendable, Equatable {
+    /// What HealthyPaws calls it: "Quick Scan", "System Scan", "Deep Scan" or a profile's name.
+    public var name: String
+    public var finished: Date
+    /// How many threats it found.
+    public var threats: Int
+
+    public init(name: String, finished: Date, threats: Int) {
+        self.name = name
+        self.finished = finished
+        self.threats = threats
+    }
+}
+
+public nonisolated struct QuickScanRequest: Codable, Sendable, Equatable {
+    public var caller: LinkCaller
+    public init(caller: LinkCaller) { self.caller = caller }
 }
 
 /// What a file is being checked for, which says which definitions check it.
@@ -285,8 +328,8 @@ public nonisolated struct LinkAnswer: Codable, Sendable, Equatable {
     public init(error: String? = nil) { self.error = error }
 }
 
-/// A line to HealthyPaws, for GuardDog, PMail and the `healthypaws` command. Asking opens HealthyPaws Helper if it
-/// isn't running.
+/// A line to HealthyPaws, for GuardDog, PMail, TidyPaws and the `healthypaws` command. Asking opens HealthyPaws Helper
+/// if it isn't running.
 public nonisolated final class HealthyPawsClient: @unchecked Sendable {
     public struct Unreachable: LocalizedError {
         /// What macOS said.
@@ -334,6 +377,12 @@ public nonisolated final class HealthyPawsClient: @unchecked Sendable {
     public func markSafe(_ file: FileHandle, name: String, threat: String, caller: LinkCaller) async throws -> LinkAnswer {
         let request = PuggleLink.encode(MarkSafeRequest(name: name, threat: threat, caller: caller))
         return try await ask { $0.markSafe(file, request: request, reply: $1) }
+    }
+
+    /// Starts HealthyPaws' Quick Scan. Only for a HealthyPaws whose status says it can.
+    public func quickScan(caller: LinkCaller) async throws -> LinkAnswer {
+        let request = PuggleLink.encode(QuickScanRequest(caller: caller))
+        return try await ask { $0.quickScan(request, reply: $1) }
     }
 
     /// Says hello, and once HealthyPaws has proved it's HealthyPaws, sends the message.
