@@ -242,7 +242,7 @@ struct FindATimeView: View {
                 ForEach(days, id: \.self) { day in
                     VStack(spacing: 0) {
                         Text(weekdayText(day)).font(.pm(10.5, .medium))
-                        Text("\(calendar.component(.day, from: day))").font(.pm(17))
+                        Text("\(calendar.component(.day, from: day))").font(.system(size: 17, design: .rounded))
                     }
                     .foregroundStyle(model.isToday(day) ? Theme.accent : Theme.textSecondary)
                     .frame(maxWidth: .infinity)

@@ -26,7 +26,7 @@ struct QuickEventEditor: View {
             HStack(alignment: .center, spacing: 10) {
                 TextField("Add title", text: edit.title)
                     .textFieldStyle(.plain)
-                    .font(.pm(20))
+                    .font(.system(size: 20, weight: .medium, design: .rounded))
                     .padding(.vertical, 4)
                     .overlay(alignment: .bottom) { Rectangle().fill(Theme.accent).frame(height: 2) }
                     .focused($titleFocused)
@@ -51,18 +51,20 @@ struct QuickEventEditor: View {
             }
             HStack(spacing: 10) {
                 Spacer()
-                OutlinePillButton(title: "More Options") { moreOptions() }
+                OutlinePillButton(title: "More Options", height: 34) { moreOptions() }
                     .help("Everything about the event, in the full editor")
-                FilledPillButton(title: "Save") { save() }
+                PawButton("Save", look: .blue, compact: true) { save() }
                     .keyboardShortcut("s", modifiers: .command)
             }
         }
         .padding(18)
         .frame(width: 440)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.surfaceRaised.opacity(0.85)))
-        .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.surfaceRaised.opacity(0.5))
-            .shadow(color: .black.opacity(0.22), radius: 18, y: 6))
+        // A solid card over the calendar, so what's on it reads.
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            shape.fill(Theme.surfaceRaised).shadow(color: .black.opacity(0.22), radius: 18, y: 6)
+            shape.strokeBorder(Theme.divider)
+        }
         .onAppear { DispatchQueue.main.async { titleFocused = true } }
         .confirmationDialog("Save recurring event", isPresented: $asksScope) {
             Button("This event") { model.saveQuickDraft(value, scope: .thisEvent) }

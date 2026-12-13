@@ -47,7 +47,9 @@ struct VideoMeetingRow: View {
         VStack(alignment: .leading, spacing: 8) {
             if let conference = draft.conference, conference.kind != .faceTime || draft.faceTimeLink.isEmpty {
                 HStack(spacing: 10) {
-                    FilledPillButton(title: "Join with \(conference.kind.displayName)") { NSWorkspace.shared.open(conference.joinURL) }
+                    PawButton("Join with \(conference.kind.displayName)", symbol: "video.fill", look: .blue, compact: true) {
+                        NSWorkspace.shared.open(conference.joinURL)
+                    }
                     Text(conference.joinURL.host ?? "").font(.pm(12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     IconButton(symbol: "xmark", help: "Remove the video meeting", size: 28, iconSize: 11) {
                         draft.conference = nil
@@ -66,7 +68,7 @@ struct VideoMeetingRow: View {
                         Button("Paste") { pasteFaceTimeLink() }
                         Button("Open FaceTime") { openFaceTime() }
                     }
-                    Text("In FaceTime, click Create Link, choose Copy Link, then paste it here. Guests click the link to join, on a Mac, iPhone or iPad, or in a web browser.")
+                    Text("In FaceTime, click Create Link, choose Copy Link, then paste it here.")
                         .font(.pm(11.5))
                         .foregroundStyle(Theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -253,7 +255,7 @@ struct CustomRepeatSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Custom recurrence").font(.pm(22)).foregroundStyle(Theme.textPrimary)
+            Text("Custom recurrence").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
             HStack(spacing: 10) {
                 Text("Repeat every")
                 TextField("Every", value: $interval, format: .number)
@@ -311,10 +313,8 @@ struct CustomRepeatSheet: View {
             HStack(spacing: 12) {
                 Spacer()
                 Button("Cancel") { dismiss() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.accent)
                     .keyboardShortcut(.cancelAction)
-                FilledPillButton(title: "Done") {
+                PawButton("Done", look: .blue, compact: true) {
                     done(rule)
                     dismiss()
                 }

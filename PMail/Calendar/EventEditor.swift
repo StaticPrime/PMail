@@ -52,11 +52,12 @@ struct EventEditor: View {
                     .keyboardShortcut(.cancelAction)
                 TextField("Add title", text: $draft.title)
                     .textFieldStyle(.plain)
-                    .font(.pm(22))
+                    .font(.system(size: 22, weight: .medium, design: .rounded))
                     .padding(.vertical, 6)
                     .overlay(alignment: .bottom) { Rectangle().fill(Theme.accent).frame(height: 2) }
                     .accessibilityLabel("Title")
-                FilledPillButton(title: isSaving ? "Saving…" : "Save", isDisabled: isSaving) { save() }
+                PawButton("Save", look: .blue, busy: isSaving, compact: true) { save() }
+                    .disabled(isSaving)
                     .keyboardShortcut("s", modifiers: .command)
             }
             .padding(.horizontal, 20)
@@ -383,7 +384,7 @@ struct EventEditor: View {
 
     // MARK: About the kind
 
-    /// What a task, out of office or focus time is, and where it's kept.
+    /// What a task, out of office or focus time is.
     private var aboutColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(draft.type.name, systemImage: draft.type.symbol)
@@ -401,14 +402,11 @@ struct EventEditor: View {
     private var about: String {
         switch draft.type {
         case .task:
-            let place = TaskLists.listID(from: draft.calendarID) == LocalTaskService.listID
-                ? "This account’s tasks are kept on this Mac."
-                : "It’s saved in \(model.calendarInfo(draft.calendarID)?.name ?? "the task list"), with the account’s other tasks."
-            return "A task is due on a day rather than at a time, and shows at the top of that day. Click its circle when it’s done. " + place
+            return "A task is due on a day rather than at a time, and shows at the top of that day. Click its circle when it’s done."
         case .outOfOffice:
-            return "Shows you’re away. Where the calendar can’t keep out of office, it’s saved as an event and shown as out of office on this Mac."
+            return "Shows you’re away."
         case .focusTime:
-            return "Time set aside to work without interruptions. Where the calendar can’t keep focus time, it’s saved as an event and shown as focus time on this Mac."
+            return "Time set aside to work without interruptions."
         case .event:
             return ""
         }

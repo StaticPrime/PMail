@@ -57,7 +57,7 @@ struct EventDetailsView: View {
             row(icon: nil, color: model.color(for: event)) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(event.shownTitle)
-                        .font(.pm(21))
+                        .font(.system(size: 21, weight: .semibold, design: .rounded))
                         .strikethrough(event.isTask && event.isCompleted)
                         .foregroundStyle(Theme.textPrimary)
                         .textSelection(.enabled)
@@ -92,19 +92,15 @@ struct EventDetailsView: View {
                                 .foregroundStyle(Theme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if event.isTypeLocal {
-                            Text("Shown as \(event.type.name.lowercased()) on this Mac. The calendar keeps it as an event.")
-                                .font(.pm(12))
-                                .foregroundStyle(Theme.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                     }
                 }
             }
             if let conference = event.conference {
                 row(icon: conference.kind == .faceTime ? "video.fill" : "video") {
                     VStack(alignment: .leading, spacing: 6) {
-                        FilledPillButton(title: "Join with \(conference.kind.displayName)") { NSWorkspace.shared.open(conference.joinURL) }
+                        PawButton("Join with \(conference.kind.displayName)", symbol: "video.fill", look: .blue, compact: true) {
+                            NSWorkspace.shared.open(conference.joinURL)
+                        }
                         Text(displayLink(conference.joinURL))
                             .font(.pm(12))
                             .foregroundStyle(Theme.textSecondary)
@@ -119,8 +115,7 @@ struct EventDetailsView: View {
             if !guests.isEmpty {
                 row(icon: "person.2") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("\(guests.count) guest\(guests.count == 1 ? "" : "s")").font(.pm(13.5, .medium))
-                        Text(responseSummary).font(.pm(12)).foregroundStyle(Theme.textSecondary)
+                        Text("Guests").font(.pm(13.5, .medium)).foregroundStyle(Theme.textPrimary)
                         ForEach(guests, id: \.address.email) { guest in
                             HStack(spacing: 10) {
                                 ZStack(alignment: .bottomTrailing) {
@@ -133,6 +128,8 @@ struct EventDetailsView: View {
                                     else if guest.isOptional { Text("Optional").font(.pm(11)).foregroundStyle(Theme.textSecondary) }
                                 }
                             }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(spoken(guest))
                         }
                     }
                 }
@@ -199,7 +196,7 @@ struct EventDetailsView: View {
                 Divider().overlay(Theme.divider).padding(.vertical, 8)
                 // The answer goes to whoever sent the invitation.
                 if response == .needsAction, let organizer = event.organizer {
-                    Text("\(organizer.name ?? organizer.email) invited you. Your answer goes to them.")
+                    Text("\(organizer.name ?? organizer.email) invited you.")
                         .font(.pm(12)).foregroundStyle(Theme.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 6)
@@ -262,13 +259,17 @@ struct EventDetailsView: View {
         event.attendees.sorted { ($0.isOrganizer ? 0 : 1) < ($1.isOrganizer ? 0 : 1) }
     }
 
-    private var responseSummary: String {
-        let yes = guests.filter { $0.response == .accepted }.count
-        let no = guests.filter { $0.response == .declined }.count
-        let maybe = guests.filter { $0.response == .tentative }.count
-        let waiting = guests.filter { $0.response == .needsAction }.count
-        return [yes > 0 ? "\(yes) yes" : nil, no > 0 ? "\(no) no" : nil, maybe > 0 ? "\(maybe) maybe" : nil,
-                waiting > 0 ? "\(waiting) awaiting" : nil].compactMap { $0 }.joined(separator: ", ")
+    /// A guest as VoiceOver says them: their name, whether they're the organizer or optional, and their answer, which
+    /// the badge on their picture shows.
+    private func spoken(_ guest: Attendee) -> String {
+        let role = guest.isOrganizer ? ", organizer" : guest.isOptional ? ", optional" : ""
+        let answer = switch guest.response {
+        case .accepted: ", going"
+        case .declined: ", not going"
+        case .tentative: ", maybe"
+        case .needsAction: ", not answered yet"
+        }
+        return guest.address.displayName + role + answer
     }
 
     /// How it repeats, in words ("Weekly on Monday, Wednesday"), or just that it does.
