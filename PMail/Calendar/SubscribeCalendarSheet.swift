@@ -20,10 +20,10 @@ struct SubscribeCalendarSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(kind == .person ? "Subscribe to Calendar" : "Subscribe from a Web Address").font(.pm(20)).foregroundStyle(Theme.textPrimary)
-            Text(kind == .person
-                 ? "Add someone’s calendar by their email address. You’ll see it if they’ve shared it with you, or made it public."
-                 : "Add a calendar from its webcal:// or https:// address. PMail checks it for changes every hour; its events can’t be changed here.")
+            Text(kind == .person ? "Subscribe to Calendar" : "Subscribe from a Web Address")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.textPrimary)
+            Text(kind == .person ? "Add someone’s calendar by their email address." : "Add a calendar from its webcal:// or https:// address.")
                 .font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             TextField(kind == .person ? "Email address" : "Calendar address", text: $address,
@@ -41,7 +41,8 @@ struct SubscribeCalendarSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                FilledPillButton(title: isWorking ? "Subscribing…" : "Subscribe", isDisabled: isWorking || !isComplete) { subscribe() }
+                PawButton("Subscribe", look: .blue, busy: isWorking, compact: true) { subscribe() }
+                    .disabled(isWorking || !isComplete)
                     .keyboardShortcut(.defaultAction)
             }
         }

@@ -47,7 +47,7 @@ struct ImportEventsSheet: View {
     var body: some View {
         let targets = model.importTargets
         VStack(alignment: .leading, spacing: 14) {
-            Text("Import Events").font(.pm(20)).foregroundStyle(Theme.textPrimary)
+            Text("Import Events").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
             Text(summary).font(.pm(12.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             Picker("Add them to", selection: $calendarID) {
                 ForEach(targets) { calendar in Text(calendar.name).tag(calendar.id) }
@@ -58,7 +58,8 @@ struct ImportEventsSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(isWorking)
-                FilledPillButton(title: isWorking ? "Importing…" : "Import", isDisabled: isWorking || calendarID.isEmpty) { importEvents() }
+                PawButton("Import", look: .blue, busy: isWorking, compact: true) { importEvents() }
+                    .disabled(isWorking || calendarID.isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -72,7 +73,7 @@ struct ImportEventsSheet: View {
     private var summary: String {
         let count = file.events.count == 1 ? "One event" : "\(file.events.count) events"
         let skipped = file.skipped == 0 ? "" : " (\(file.skipped) more couldn’t be read)"
-        return "\(count) from “\(file.fileName)”\(skipped). They come without guests, so no one is sent an invitation."
+        return "\(count) from “\(file.fileName)”\(skipped)."
     }
 
     private func importEvents() {

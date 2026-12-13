@@ -105,17 +105,31 @@ struct CalendarRowMenu: View {
     }
 
     private func menuButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.pm(13.5)).foregroundStyle(Theme.textPrimary).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        RowMenuButton(title: title, action: action)
     }
 
     static func hex(_ color: Color) -> String? {
         guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return nil }
         return String(format: "#%02X%02X%02X", Int(round(rgb.redComponent * 255)), Int(round(rgb.greenComponent * 255)),
                       Int(round(rgb.blueComponent * 255)))
+    }
+}
+
+/// One of a calendar's ⋯ menu's choices, lit under the pointer.
+private struct RowMenuButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.pm(13.5)).foregroundStyle(Theme.textPrimary).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Theme.hover : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -151,8 +165,7 @@ struct CalendarSettingsPane: View {
                     Section {
                         Toggle("Show calendars from all my accounts", isOn: Binding(get: { app.showsAllCalendars }, set: { app.showsAllCalendars = $0 }))
                     } footer: {
-                        Text("Whichever account is showing, your other accounts’ calendars are under My calendars too, so you can see when "
-                             + "you’re free. Their events can be changed only from their own account.")
+                        Text("Their events can be changed only from their own account.")
                     }
                 }
                 Section {
@@ -224,27 +237,25 @@ struct CalendarSettingsPane: View {
             Text("Video meetings")
         } footer: {
             // A personal Microsoft account's calendars can't make Teams meetings, so it isn't offered: say why.
-            let noTeams = model.account.kind == .microsoft && own == nil ? " Teams meetings need a Microsoft work or school account." : ""
-            Text(Self.videoMeetingFooter(option, personalRoom: choice.alwaysUsesPersonalRoom) + noTeams)
-                .font(.pm(11.5)).foregroundStyle(.secondary)
+            let noTeams = model.account.kind == .microsoft && own == nil ? "Teams meetings need a Microsoft work or school account." : nil
+            let footer = [Self.videoMeetingFooter(option, personalRoom: choice.alwaysUsesPersonalRoom), noTeams].compactMap { $0 }
+            if !footer.isEmpty {
+                Text(footer.joined(separator: " ")).font(.pm(11.5)).foregroundStyle(.secondary)
+            }
         }
     }
 
-    private static func videoMeetingFooter(_ option: VideoMeetingChoice.Option, personalRoom: Bool) -> String {
-        let keep = " Events that already have a meeting keep it."
+    /// How the meeting chosen is made, where it takes more than a click; nil where the choice says it all.
+    private static func videoMeetingFooter(_ option: VideoMeetingChoice.Option, personalRoom: Bool) -> String? {
         switch option {
-        case .meet, .teams:
-            return "New events on this account’s calendars are offered \(option.title)." + keep
         case .zoom where personalRoom:
-            return "New events on this account’s calendars are offered your Personal Room, in one click. In Zoom, open "
-                + "Meetings ▸ Personal Room, click Copy Invitation and paste it here."
+            "In Zoom, open Meetings ▸ Personal Room, click Copy Invitation and paste it here."
         case .zoom:
-            return "New events on this account’s calendars are offered a Zoom meeting: Zoom opens for you to schedule it, "
-                + "and you paste the invitation Zoom copies." + keep
+            "Zoom opens for you to schedule the meeting, and you paste the invitation Zoom copies."
         case .faceTime:
-            return "New events on this account’s calendars are offered a FaceTime link, made in FaceTime and pasted in." + keep
-        case .noMeeting:
-            return "New events on this account’s calendars aren’t offered a video meeting." + keep
+            "The link is made in FaceTime and pasted in."
+        case .meet, .teams, .noMeeting:
+            nil
         }
     }
 
@@ -266,8 +277,7 @@ struct CalendarSettingsPane: View {
             Text("Invitations that conflict")
         } footer: {
             Text("For new invitations that overlap an event you’re going to on this account’s own calendars: PMail answers them for you "
-                 + "while it’s open, and sends the organizer your message. Invitations already waiting, all-day ones and ones you’ve "
-                 + "answered are left to you.")
+                 + "while it’s open, and sends the organizer your message.")
                 .font(.pm(11.5)).foregroundStyle(.secondary)
         }
     }
@@ -322,8 +332,7 @@ struct CalendarSettingsPane: View {
         } header: {
             Text("Event notifications")
         } footer: {
-            Text(support.eventReminders ? "New events on this calendar start with these, here and on the calendar’s other apps."
-                 : "New events on this calendar start with these. Kept on this Mac.")
+            Text("New events on this calendar start with these.")
                 .font(.pm(11.5)).foregroundStyle(.secondary)
         }
         Section {
@@ -346,7 +355,7 @@ struct CalendarSettingsPane: View {
         } header: {
             Text("All-day event notifications")
         } footer: {
-            Text("New all-day events on this calendar start with these. On the day itself, a notification comes as the day starts. Kept on this Mac.")
+            Text("New all-day events on this calendar start with these.")
                 .font(.pm(11.5)).foregroundStyle(.secondary)
         }
         if support.emailNotices, settings?.emailNotices != nil {
@@ -371,9 +380,7 @@ struct CalendarSettingsPane: View {
         }
         Section {
             Button("Export Calendar…") { export(model, calendar) }
-        } footer: {
-            Text("Saves its events, from a year ago to two years ahead, as an iCalendar file other calendar apps can import.")
-                .font(.pm(11.5)).foregroundStyle(.secondary)
+                .help("Saves its events, from a year ago to two years ahead, as an iCalendar file other calendar apps can import.")
         }
     }
 

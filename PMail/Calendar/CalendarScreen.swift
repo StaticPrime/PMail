@@ -11,33 +11,33 @@ struct CalendarScreen: View {
     var body: some View {
         ModuleFrame(app: app, title: model.title) {
             CalendarSidebar(app: app, model: model)
+        } controls: {
+            CalendarControls(model: model)
         } content: {
-                VStack(spacing: 0) {
-                    if model.needsSignIn {
-                        Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
-                               actionTitle: "Sign In…") { app.sheet = .addAccount(session.account.kind) }
-                    } else if let error = model.error {
-                        Banner(text: error, actionTitle: "Try Again") { model.start() }
-                    } else if model.isOffline || app.sync?.isOnline == false {
-                        OfflineBanner()
-                    }
-                    CalendarHeader(model: model)
-                    Divider().overlay(Theme.divider)
-                    let events = model.shownEvents(matching: app.searchText)
-                    Group {
-                        switch model.mode {
-                        case .day, .week: TimeGridView(app: app, model: model, days: model.visibleDays, events: withQuickDraft(events))
-                        case .month: MonthGridView(app: app, model: model, events: withQuickDraft(events))
-                        case .schedule: ScheduleView(app: app, model: model, events: events, searching: !app.searchText.isEmpty)
-                        }
-                    }
-                    // The quick editor beside the event it's making or changing, the calendar in reach around it.
-                    .overlayPreferenceValue(QuickDraftPlace.self) { anchor in
-                        GeometryReader { proxy in
-                            QuickEditorLayer(app: app, model: model, block: anchor.map { proxy[$0] }, area: proxy.size)
-                        }
+            VStack(spacing: 0) {
+                if model.needsSignIn {
+                    Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
+                           actionTitle: "Sign In…") { app.sheet = .addAccount(session.account.kind) }
+                } else if let error = model.error {
+                    Banner(text: error, actionTitle: "Try Again") { model.start() }
+                } else if model.isOffline || app.sync?.isOnline == false {
+                    OfflineBanner()
+                }
+                let events = model.shownEvents(matching: app.searchText)
+                Group {
+                    switch model.mode {
+                    case .day, .week: TimeGridView(app: app, model: model, days: model.visibleDays, events: withQuickDraft(events))
+                    case .month: MonthGridView(app: app, model: model, events: withQuickDraft(events))
+                    case .schedule: ScheduleView(app: app, model: model, events: events, searching: !app.searchText.isEmpty)
                     }
                 }
+                // The quick editor beside the event it's making or changing, the calendar in reach around it.
+                .overlayPreferenceValue(QuickDraftPlace.self) { anchor in
+                    GeometryReader { proxy in
+                        QuickEditorLayer(app: app, model: model, block: anchor.map { proxy[$0] }, area: proxy.size)
+                    }
+                }
+            }
         }
         .alert("Discard unsaved changes?", isPresented: Binding(get: { model.asksToDiscardQuickDraft },
                                                                 set: { if !$0 { model.asksToDiscardQuickDraft = false } })) {
@@ -66,62 +66,56 @@ struct CalendarScreen: View {
     }
 }
 
-/// Today, the arrows, what's showing and the view picker.
-private struct CalendarHeader: View {
+/// Today, the arrows and the view picker: frosted pills in the header on the backdrop, after the dates showing.
+private struct CalendarControls: View {
     let model: CalendarViewModel
     @State private var modeMenu = PopUpMenu()
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button { model.goToday() } label: {
-                Text("Today")
-                    .font(.pm(13, .medium))
-                    .foregroundStyle(Theme.textPrimary)
-                    .padding(.horizontal, 18)
-                    .frame(height: 36)
-                    .contentShape(Capsule())
+        let unit = model.mode == .month ? "month" : model.mode == .day ? "day" : "week"
+        HStack(spacing: 8) {
+            Button { model.goToday() } label: { Text("Today").frame(maxHeight: .infinity) }
+                .help(model.formatting.eventTime(start: model.today(), end: model.today(), isAllDay: true))
+            HStack(spacing: 6) {
+                arrow("chevron.left", help: "Previous \(unit)") { model.step(-1) }
+                arrow("chevron.right", help: "Next \(unit)") { model.step(1) }
             }
-            .buttonStyle(.plain)
-            .glass(in: Capsule(), interactive: true)
-            .help(model.formatting.eventTime(start: model.today(), end: model.today(), isAllDay: true))
-            .padding(.trailing, 6)
-            HStack(spacing: 0) {
-                IconButton(symbol: "chevron.left", help: "Previous \(model.mode == .month ? "month" : model.mode == .day ? "day" : "week")") { model.step(-1) }
-                IconButton(symbol: "chevron.right", help: "Next \(model.mode == .month ? "month" : model.mode == .day ? "day" : "week")") { model.step(1) }
-            }
-            .glass(in: Capsule())
-            Text(model.title)
-                .font(.pm(22))
-                .foregroundStyle(Theme.textPrimary)
-                .padding(.leading, 8)
-            if model.isLoading { ProgressView().controlSize(.small).padding(.leading, 8) }
-            Spacer()
-            Button {
-                modeMenu.show(CalendarViewModel.Mode.allCases.map { mode in
-                    PopUpMenu.Item(title: mode.title, isChecked: model.mode == mode, key: mode.key) { model.mode = mode }
-                }, alignment: .trailing)
-            } label: {
-                HStack(spacing: 8) {
-                    Text(model.mode.title).font(.pm(13, .medium))
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            Button { showModeMenu() } label: {
+                HStack(spacing: 6) {
+                    Text(model.mode.title)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.horizontal, 16)
-                .frame(height: 36)
-                .contentShape(Capsule())
+                .frame(maxHeight: .infinity)
             }
-            .buttonStyle(.plain)
-            .glass(in: Capsule(), interactive: true)
             .background(MenuAnchor(menu: modeMenu))
-            .fixedSize()
             .help("Day (D), Week (W), Month (M) or Schedule (A)")
+            // Room kept for it, so the buttons don't move as the dates load.
+            ZStack {
+                if model.isLoading { ProgressView().controlSize(.small) }
+            }
+            .frame(width: 18)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 60)
+        .buttonStyle(PillButtonStyle(compact: true))
+        // Every pill as tall as the tallest.
+        .fixedSize()
+    }
+
+    private func arrow(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .bold)).frame(width: 12).frame(maxHeight: .infinity)
+        }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private func showModeMenu() {
+        modeMenu.show(CalendarViewModel.Mode.allCases.map { mode in
+            PopUpMenu.Item(title: mode.title, isChecked: model.mode == mode, key: mode.key) { model.mode = mode }
+        })
     }
 }
 
-/// Create, a small month to jump around with, and the calendars and task lists to show.
+/// Create, a small month to jump around with, and the calendars and task lists to show, on the dark sidebar panel.
 private struct CalendarSidebar: View {
     let app: AppModel
     let model: CalendarViewModel
@@ -147,8 +141,8 @@ private struct CalendarSidebar: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         MiniMonth(model: model)
-                            .padding(.horizontal, 18)
-                            .padding(.bottom, 18)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 14)
                         if !model.myCalendars.isEmpty || !model.shownOtherAccounts.isEmpty { myCalendarsSection }
                         if !model.taskLists.isEmpty || model.tasksProblem != nil { taskSection }
                         otherCalendarsSection
@@ -169,28 +163,28 @@ private struct CalendarSidebar: View {
         if let draft = model.newDraft(type: type) { app.sheet = .eventEditor(draft) }
     }
 
-    /// The task lists, and why the tasks couldn't be loaded if they couldn't (an account added before PMail showed
+    /// The task lists, and that the tasks couldn't be loaded if they couldn't (an account added before PMail showed
     /// tasks hasn't allowed them yet).
     private var taskSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.taskLists.isEmpty {
-                Text("Tasks").font(.pm(14, .medium)).foregroundStyle(Theme.textPrimary).padding(.leading, 26).padding(.vertical, 8)
+                SidebarHeading(title: "Tasks")
             } else {
-                calendarSection("Tasks", model.taskLists).padding(.bottom, model.tasksProblem == nil ? 0 : -8)
+                calendarSection("Tasks", model.taskLists).padding(.bottom, model.tasksProblem == nil ? 0 : -6)
             }
             if let problem = model.tasksProblem {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Tasks couldn’t be loaded: \(problem)")
-                    Text("If this account was added before PMail showed tasks, sign in again to allow them.")
+                        .font(.pm(11.5))
+                        .foregroundStyle(Theme.onBackdropSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button("Sign In Again…") { app.sheet = .addAccount(model.account.kind) }
-                        .buttonStyle(.link)
+                        .buttonStyle(PillButtonStyle(compact: true))
+                        .help("If this account was added before PMail showed tasks, sign in again to allow them.")
                 }
-                .font(.pm(11.5))
-                .foregroundStyle(Theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 26)
+                .padding(.leading, 20)
                 .padding(.trailing, 16)
-                .padding(.bottom, 12)
+                .padding(.bottom, 14)
             }
         }
     }
@@ -199,14 +193,12 @@ private struct CalendarSidebar: View {
     private var otherCalendarsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Text("Other calendars").font(.pm(14, .medium)).foregroundStyle(Theme.textPrimary)
+                SidebarHeading(title: "Other calendars")
                 Spacer()
                 IconButton(symbol: "plus", help: "Subscribe to a calendar, or import events", size: 26, iconSize: 12) { showSubscribeMenu() }
                     .background(MenuAnchor(menu: subscribeMenu))
-                    .padding(.trailing, 10)
+                    .padding(.trailing, 14)
             }
-            .padding(.leading, 26)
-            .padding(.vertical, 4)
             ForEach(model.otherCalendars) { calendar in
                 CalendarRow(app: app, model: model, calendar: calendar)
                     .contextMenu {
@@ -216,7 +208,7 @@ private struct CalendarSidebar: View {
                     }
             }
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, 14)
     }
 
     private func showSubscribeMenu() {
@@ -240,17 +232,17 @@ private struct CalendarSidebar: View {
     /// (shown here, changed only there).
     private var myCalendarsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("My calendars").font(.pm(14, .medium)).foregroundStyle(Theme.textPrimary).padding(.leading, 26).padding(.vertical, 8)
+            SidebarHeading(title: "My calendars")
             ForEach(model.myCalendars) { calendar in
                 CalendarRow(app: app, model: model, calendar: calendar)
             }
             ForEach(model.shownOtherAccounts) { other in
                 Text(other.account.email)
                     .font(.pm(11.5))
-                    .foregroundStyle(Theme.textSecondary)
+                    .foregroundStyle(Theme.onBackdropSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .padding(.leading, 26)
+                    .padding(.leading, 20)
                     .padding(.trailing, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 2)
@@ -260,17 +252,31 @@ private struct CalendarSidebar: View {
                 }
             }
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, 14)
     }
 
     private func calendarSection(_ title: String, _ calendars: [CalendarInfo]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.pm(14, .medium)).foregroundStyle(Theme.textPrimary).padding(.leading, 26).padding(.vertical, 8)
+            SidebarHeading(title: title)
             ForEach(calendars) { calendar in
                 CalendarRow(app: app, model: model, calendar: calendar)
             }
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, 14)
+    }
+}
+
+/// A list's name in the sidebar, quieter than what's in it.
+private struct SidebarHeading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.pm(12.5, .semibold))
+            .foregroundStyle(Theme.onBackdropSecondary)
+            .padding(.leading, 20)
+            .padding(.vertical, 8)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -290,7 +296,7 @@ private struct CalendarRow: View {
             }
             if hovering || showsMenu {
                 IconButton(symbol: "ellipsis", help: "Options for “\(calendar.name)”", size: 26, iconSize: 12) { showsMenu = true }
-                    .padding(.trailing, 10)
+                    .padding(.trailing, 12)
                     .popover(isPresented: $showsMenu, arrowEdge: .trailing) {
                         CalendarRowMenu(app: app, model: model, calendar: calendar) { showsMenu = false }
                     }
@@ -316,31 +322,54 @@ private struct CalendarToggleRow: View {
     @State private var hovering = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: toggle) {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 3).fill(isOn ? color : .clear)
-                    RoundedRectangle(cornerRadius: 3).strokeBorder(color, lineWidth: 2)
-                    if isOn { Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white) }
-                }
-                .frame(width: 17, height: 17)
-                Text(name).font(.pm(13.5)).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                Spacer()
+            HStack(spacing: 12) {
+                CalendarTick(color: color, isOn: isOn)
+                Text(name).font(.pm(13.5)).foregroundStyle(Theme.onBackdrop).lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .padding(.leading, 26)
+            .padding(.leading, 12)
+            // Clear of ⋯, which shows over the row's end.
+            .padding(.trailing, 34)
             .frame(height: 32)
-            .background(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 16, topTrailingRadius: 16)
-                .fill(hovering ? Theme.hover : .clear))
-            .contentShape(Rectangle())
+            .background(shape.fill(.white.opacity(hovering ? 0.1 : 0)))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 8)
         .onHover { hovering = $0 }
         .accessibilityLabel(name)
         .accessibilityValue(isOn ? "shown" : "hidden")
     }
 }
 
-/// The small month in the sidebar: click a day to go to it.
+/// A calendar's box, in its color: filled and ticked while the calendar shows. A light rim keeps a box in a dark or a
+/// red calendar's color clear of the dark panel (3:1 or better).
+private struct CalendarTick: View {
+    let color: Color
+    let isOn: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        ZStack {
+            shape.fill(isOn ? color : .clear)
+            shape.inset(by: 1).strokeBorder(color, lineWidth: 2)
+            shape.strokeBorder(.white.opacity(0.6), lineWidth: 1)
+            if isOn { Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white) }
+        }
+        .frame(width: 18, height: 18)
+    }
+}
+
+private extension Theme {
+    /// The small month's days from the months either side: 5.2:1 or better on the calendar's backdrop, and more on the
+    /// darker sidebar panel over it.
+    static let otherMonthDay = Color.white.opacity(0.7)
+}
+
+/// The small month in the sidebar: click a day to go to it. Today is a white circle, as the day showing is a frosted
+/// one.
 struct MiniMonth: View {
     let model: CalendarViewModel
 
@@ -350,16 +379,17 @@ struct MiniMonth: View {
         let first = model.calendar.firstWeekday - 1
         VStack(spacing: 2) {
             HStack {
-                Text(monthTitle).font(.pm(13.5, .medium)).foregroundStyle(Theme.textPrimary)
+                Text(monthTitle).font(.pm(13.5, .semibold)).foregroundStyle(Theme.onBackdrop)
                 Spacer()
                 IconButton(symbol: "chevron.left", help: "Previous month", size: 26, iconSize: 11) { shift(-1) }
                 IconButton(symbol: "chevron.right", help: "Next month", size: 26, iconSize: 11) { shift(1) }
             }
-            .padding(.leading, 6)
+            .padding(.leading, 8)
             .padding(.bottom, 4)
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { index in
-                    Text(symbols[(index + first) % 7]).font(.pm(10.5, .medium)).foregroundStyle(Theme.textSecondary).frame(maxWidth: .infinity)
+                    Text(symbols[(index + first) % 7]).font(.pm(10.5, .medium)).foregroundStyle(Theme.onBackdropSecondary)
+                        .frame(maxWidth: .infinity)
                 }
             }
             ForEach(weeks, id: \.first) { week in
@@ -394,16 +424,19 @@ private struct MiniDay: View {
         let inMonth = model.grid.isSameMonth(day, model.miniMonth)
         Button { model.go(to: day) } label: {
             Text("\(model.calendar.component(.day, from: day))")
-                .font(.pm(10.5, isToday ? .semibold : .regular))
-                .foregroundStyle(isToday ? Theme.onAccent : (inMonth ? Theme.textPrimary : Theme.textTertiary))
+                .font(.pm(10.5, isToday ? .bold : .regular))
+                // Today's number in PMail's blue on white (5.9:1); the rest white on the panel, and on the frosted
+                // circle of the day showing (5.7:1 or better).
+                .foregroundStyle(isToday ? Theme.pawPrint : (inMonth ? Theme.onBackdrop : Theme.otherMonthDay))
                 .frame(width: 26, height: 26)
-                .background(Circle().fill(isToday ? Theme.accent : (isSelected ? Theme.selection : (hovering ? Theme.hover : .clear))))
+                .background(Circle().fill(isToday ? .white : .white.opacity(isSelected ? 0.2 : hovering ? 0.1 : 0)))
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel(model.formatting.eventTime(start: day, end: day, isAllDay: true))
+        .accessibilityAddTraits(model.calendar.isDate(day, inSameDayAs: model.anchor) ? .isSelected : [])
     }
 }
 
@@ -554,7 +587,7 @@ struct TimeGridView: View {
                         model.mode = .day
                     } label: {
                         Text("\(model.calendar.component(.day, from: day))")
-                            .font(.pm(24, .regular))
+                            .font(.system(size: 24, design: .rounded))
                             .foregroundStyle(isToday ? Theme.onAccent : Theme.textPrimary)
                             .frame(width: 44, height: 44)
                             .background(Circle().fill(isToday ? Theme.accent : .clear))
@@ -1157,7 +1190,7 @@ struct ScheduleView: View {
                             let isToday = model.isToday(entry.day)
                             HStack(spacing: 10) {
                                 Text("\(model.calendar.component(.day, from: entry.day))")
-                                    .font(.pm(22))
+                                    .font(.system(size: 22, design: .rounded))
                                     .foregroundStyle(isToday ? Theme.onAccent : Theme.textPrimary)
                                     .frame(width: 36, height: 36)
                                     .background(Circle().fill(isToday ? Theme.accent : .clear))
