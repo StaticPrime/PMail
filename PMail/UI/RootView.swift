@@ -2,32 +2,32 @@ import AppKit
 import PMailKit
 import SwiftUI
 
-/// Everything in the main window: the top bar, the banner saying a new version of PMail is available (when it is), the
-/// rail of Mail, Calendar and Contacts, the part showing, compose windows docked at the bottom right and notes at the
-/// bottom left.
+/// Everything in the main window: the part showing in its frame (the sidebar panel, the header and the part's panel,
+/// over the part's deep backdrop), or the welcome page before any account is added; compose windows docked at the
+/// bottom right and notes at the bottom left.
 struct RootView: View {
     @Bindable var app: AppModel
     let chrome: WindowChrome
 
     var body: some View {
-        VStack(spacing: 0) {
-            TopBar(app: app, chrome: chrome)
-            UpdateBannerView(banner: UpdateController.shared.banner)
+        Group {
             if let session = app.current {
-                HStack(spacing: 0) {
-                    AppRail(app: app, session: session)
-                    module(for: session)
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 16)
-                }
-                .id(session.id)
+                module(for: session)
+                    .id(session.id)
+                    .onChange(of: app.sync?.totalUnread ?? session.mail.unreadInbox, initial: true) { _, unread in
+                        // Unread mail in every account's inbox.
+                        NSApp.dockTile.badgeLabel = unread > 0 ? (unread > 999 ? "999+" : "\(unread)") : nil
+                    }
             } else {
                 WelcomeView(app: app)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { WindowBackdrop().ignoresSafeArea() }
+        // The band along the top moves the window wherever nothing in it takes the click, as a title bar does.
+        .background(alignment: .top) { WindowDragArea().frame(height: FrameMetrics.panelTop) }
+        .background { WindowBackdrop(backdrop: app.current == nil ? .mail : app.module.backdrop) }
         .ignoresSafeArea(.container, edges: .top)
+        .environment(\.windowIsFullScreen, chrome.isFullScreen)
         .overlay(alignment: .bottomTrailing) { ComposeDock(app: app) }
         .overlay(alignment: .bottomLeading) { ToastView(app: app) }
         .sheet(item: $app.sheet) { sheet in sheetContent(sheet) }
@@ -75,71 +75,53 @@ struct RootView: View {
     }
 }
 
-/// The bar across the top: the menu button and logo, search, settings and the account's picture.
-struct TopBar: View {
-    @Bindable var app: AppModel
-    let chrome: WindowChrome
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if app.current != nil {
-                IconButton(symbol: "line.3.horizontal", help: app.isSidebarExpanded ? "Hide the sidebar" : "Show the sidebar", size: 40,
-                           iconSize: 17) {
-                    withAnimation(.easeInOut(duration: 0.2)) { app.isSidebarExpanded.toggle() }
-                }
-                .glass(in: Circle(), interactive: true)
-                .padding(.trailing, 6)
-            }
-            HStack(spacing: 6) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 32, height: 32)
-                Text("PMail")
-                    .font(.system(size: 21, weight: .regular, design: .rounded))
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .padding(.trailing, 28)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("PMail")
-            if app.current != nil {
-                SearchField(app: app)
-                    .frame(maxWidth: 720)
-            }
-            Spacer(minLength: 12)
-            HStack(spacing: 2) {
-                IconButton(symbol: "questionmark.circle", help: "Keyboard shortcuts", size: 38, iconSize: 18) { app.sheet = .shortcuts }
-                IconButton(symbol: "gearshape", help: "Settings", size: 38, iconSize: 18) {
-                    (NSApp.delegate as? AppDelegate)?.showSettings(nil)
-                }
-            }
-            .padding(.horizontal, 3)
-            .padding(.vertical, 1)
-            .glass(in: Capsule())
-            if app.current != nil {
-                AccountButton(app: app)
-                    .padding(.leading, 6)
-            }
-        }
-        .padding(.leading, chrome.leadingInset)
-        .padding(.trailing, 14)
-        .frame(height: max(chrome.barHeight, 56))
-        .background(WindowDragArea())
-    }
-}
-
-/// The big rounded search field.
+/// The header's search field, frosted on the backdrop: the part's prompt in white at 0.88 (4.7:1 or better on every
+/// backdrop, focused or not), white words as they're typed. `compact`, short of room: a frosted magnifier until it's clicked
+/// (or ⌘F or / asks for it), then the field until it's left empty.
 struct SearchField: View {
     @Bindable var app: AppModel
+    var compact = false
     @FocusState private var focused: Bool
+    /// Opened from the magnifier, and not yet left.
+    @State private var opened = false
+
+    /// The narrowest the field is drawn, room for the prompt.
+    static let narrowest: CGFloat = 140
 
     var body: some View {
-        HStack(spacing: 4) {
-            IconButton(symbol: "magnifyingglass", help: "Search", size: 40, iconSize: 16) { submit() }
-            TextField(app.module.searchPrompt, text: $app.searchText)
+        Group {
+            if compact && !opened && !focused && app.searchText.isEmpty {
+                FrostedIconButton(symbol: "magnifyingglass", help: app.module.searchPrompt) { open() }
+            } else {
+                field
+                    .frame(minWidth: compact ? Self.narrowest : nil)
+            }
+        }
+        .onChange(of: app.searchFocusRequest) { open() }
+        .onChange(of: focused) { _, now in if !now { opened = false } }
+        .onChange(of: app.searchText) { _, text in
+            // Calendars and contacts filter as you type; mail searches the server when you press Return.
+            if text.isEmpty, app.module == .mail { app.current?.mail.clearSearch() }
+        }
+    }
+
+    private var field: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return HStack(spacing: 6) {
+            Button(action: submit) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.onBackdropSecondary)
+                    .frame(width: 20, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Search")
+            .accessibilityLabel("Search")
+            TextField("", text: $app.searchText)
                 .textFieldStyle(.plain)
-                .font(.pm(15))
-                .foregroundStyle(Theme.textPrimary)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.onBackdrop)
                 .focused($focused)
                 .onSubmit(submit)
                 .onKeyPress(.escape) {
@@ -147,17 +129,52 @@ struct SearchField: View {
                     focused = false
                     return .handled
                 }
+                // The prompt, drawn here so it reads on the frosting (a plain field's own is too faint there).
+                .background(alignment: .leading) {
+                    if app.searchText.isEmpty {
+                        Text(app.module.searchPrompt)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.onBackdropSecondary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel(app.module.searchPrompt)
+                .onAppear {
+                    // Opened from the magnifier: the keyboard goes to it once it's there.
+                    if opened { DispatchQueue.main.async { focused = true } }
+                }
             if !app.searchText.isEmpty {
-                IconButton(symbol: "xmark", help: "Clear search", size: 36, iconSize: 13) { clear() }
+                Button(action: clear) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.onBackdropSecondary)
+                        .frame(width: 20, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 6)
-        .frame(height: 44)
-        .glass(in: Capsule(), tint: focused ? Theme.searchFieldFocused : nil)
-        .onChange(of: app.searchFocusRequest) { focused = true }
-        .onChange(of: app.searchText) { _, text in
-            // Calendars and contacts filter as you type; mail searches the server when you press Return.
-            if text.isEmpty, app.module == .mail { app.current?.mail.clearSearch() }
+        .padding(.leading, 8)
+        .padding(.trailing, 6)
+        .frame(height: 34)
+        .background {
+            shape.fill(.white.opacity(focused ? 0.12 : 0.1))
+            shape.strokeBorder(.white.opacity(focused ? 0.5 : 0.22), lineWidth: focused ? 1.5 : 1)
+        }
+        .contentShape(shape)
+        .textCursor()
+    }
+
+    /// Gives the field the keyboard, opening it first if it's folded.
+    private func open() {
+        if compact, !focused, app.searchText.isEmpty, !opened {
+            opened = true
+        } else {
+            focused = true
         }
     }
 
@@ -172,74 +189,7 @@ struct SearchField: View {
     }
 }
 
-/// The narrow rail on the left for moving between Mail, Calendar and Contacts.
-struct AppRail: View {
-    let app: AppModel
-    let session: AccountSession
-
-    var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 12) {
-                ForEach(AppModel.Module.allCases) { module in
-                    RailItem(module: module, isSelected: app.module == module,
-                             badge: module == .mail ? session.mail.unreadInbox : 0) {
-                        app.show(module)
-                    }
-                }
-            }
-            .padding(.vertical, 10)
-            .frame(width: 64)
-            .glass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            Spacer()
-        }
-        .frame(width: 72)
-        .onChange(of: app.sync?.totalUnread ?? session.mail.unreadInbox, initial: true) { _, unread in
-            // Unread mail in every account's inbox.
-            NSApp.dockTile.badgeLabel = unread > 0 ? (unread > 999 ? "999+" : "\(unread)") : nil
-        }
-    }
-}
-
-private struct RailItem: View {
-    let module: AppModel.Module
-    let isSelected: Bool
-    let badge: Int
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: isSelected ? module.selectedSymbol : module.symbol)
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(isSelected ? Theme.onSelection : Theme.icon)
-                        .frame(width: 56, height: 32)
-                        .background(Capsule().fill(isSelected ? Theme.selection : (hovering ? Theme.hover : .clear)))
-                    if badge > 0 {
-                        Text(badge > 999 ? "999+" : "\(badge)")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Capsule().fill(Theme.danger))
-                            .offset(x: 2, y: -4)
-                    }
-                }
-                Text(module.title)
-                    .font(.pm(11.5, isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Theme.textPrimary : Theme.textSecondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityLabel(badge > 0 ? "\(module.title), \(badge) unread" : module.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// The account's picture at the top right, which opens the account switcher.
+/// The account's picture at the header's end, on a frosted ring, which opens the account switcher.
 struct AccountButton: View {
     @Bindable var app: AppModel
     @State private var showsMenu = false
@@ -248,9 +198,13 @@ struct AccountButton: View {
     var body: some View {
         if let account = app.current?.account {
             Button { showsMenu.toggle() } label: {
-                AccountAvatar(account: account, size: 32)
-                    .padding(4)
-                    .background(Circle().fill(hovering ? Theme.hover : .clear))
+                AccountAvatar(account: account, size: 30)
+                    .padding(3)
+                    .background {
+                        Circle().fill(.white.opacity(hovering || showsMenu ? 0.22 : 0.1))
+                        Circle().strokeBorder(.white.opacity(0.22))
+                    }
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
@@ -264,47 +218,64 @@ struct AccountButton: View {
     }
 }
 
-/// The first thing someone sees with no accounts: the logo and the ways to add one.
+/// The first thing someone sees with no accounts: on Mail's backdrop, the pug on its disc, a welcome, and the ways to add
+/// an account on a card.
 struct WelcomeView: View {
     let app: AppModel
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                Image("AboutLogo")
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 220, height: 220)
-                    .accessibilityHidden(true)
-                Text("Welcome to PMail")
-                    .font(.system(size: 30, weight: .regular, design: .rounded))
-                    .foregroundStyle(Theme.textPrimary)
-                Text("Your mail, calendar and contacts together. Add an account to get started.")
-                    .font(.pm(15))
-                    .foregroundStyle(Theme.textSecondary)
-                ProviderGrid(app: app) { kind in app.sheet = .addAccount(kind) }
-                    .frame(maxWidth: 560)
-                    .padding(.top, 8)
-                Text("PMail has no account of its own, shows no ads and never tracks you.")
-                    .font(.pm(12))
-                    .foregroundStyle(Theme.textTertiary)
-                    .padding(.top, 8)
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                WindowButtons(app: app)
             }
-            .padding(40)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FrameMetrics.edge)
+            .frame(height: FrameMetrics.headerHeight)
+            .padding(.top, FrameMetrics.headerTop)
+            UpdateBannerView(banner: UpdateController.shared.banner)
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        PugDisc(size: 196)
+                            .padding(.bottom, 26)
+                        Text("Welcome to PMail")
+                            .font(.system(size: 46, weight: .bold, design: .rounded))
+                            .foregroundStyle(Theme.onBackdrop)
+                            .multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Your mail, calendar and contacts together. Add an account to get started.")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.onBackdropSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 8)
+                        ProviderGrid(app: app) { kind in app.sheet = .addAccount(kind) }
+                            .padding(18)
+                            .backdropCard()
+                            .frame(maxWidth: 600)
+                            .padding(.top, 30)
+                    }
+                    .padding(.horizontal, 40)
+                    .padding(.bottom, 40)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .scrollIndicators(.automatic)
+            }
         }
+        .onBackdrop()
     }
 }
 
-/// The note along the bottom left ("Conversation archived. Undo").
+/// The note along the bottom left of the part's panel ("Conversation archived. Undo"), dark whatever's under it: white
+/// words on it at 17:1, and its action as a frosted pill.
 struct ToastView: View {
     let app: AppModel
 
     var body: some View {
         if let toast = app.toast {
-            HStack(spacing: 24) {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            HStack(spacing: 16) {
                 Text(toast.text)
-                    .font(.pm(13))
+                    .font(.pm(13, .medium))
                     .foregroundStyle(Theme.onToast)
                     .lineLimit(3)
                 if let title = toast.actionTitle, let action = toast.action {
@@ -312,31 +283,47 @@ struct ToastView: View {
                         action()
                         if app.toast?.id == toast.id { app.dismissToast() }
                     }
-                    .buttonStyle(.plain)
-                    .font(.pm(13, .semibold))
-                    .foregroundStyle(Theme.dynamic(light: 0xA8C7FA, dark: 0x0B57D0))
+                    .buttonStyle(PillButtonStyle(compact: true))
                 }
                 Button { app.dismissToast() } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.onToast.opacity(0.8))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.onToast.opacity(0.88))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help("Dismiss")
                 .accessibilityLabel("Dismiss")
             }
-            .padding(.horizontal, 18)
+            .padding(.leading, 18)
+            .padding(.trailing, 10)
+            .padding(.vertical, 8)
             .frame(minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.toast.opacity(0.88)))
-            .glass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .padding(.leading, 24)
+            .background {
+                shape.fill(Theme.toast)
+                shape.strokeBorder(.white.opacity(0.14))
+            }
+            .shadow(color: .black.opacity(0.3), radius: 12, y: 5)
+            .onBackdrop()
+            .padding(.leading, leading)
             .padding(.bottom, 24)
-            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: leading + 560, alignment: .leading)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .id(toast.id)
             .accessibilityElement(children: .contain)
         }
     }
+
+    /// Over the part's panel, clear of the sidebar panel.
+    private var leading: CGFloat {
+        guard app.current != nil else { return 24 }
+        let sidebar = app.isSidebarExpanded ? FrameMetrics.sidebarWidth : FrameMetrics.railWidth
+        return FrameMetrics.edge * 2 + sidebar + 16
+    }
 }
 
-/// Empty space in the top bar that moves the window, and double-clicks the way the title bar does.
+/// Empty space along the top of the window that moves it, and double-clicks the way the title bar does.
 struct WindowDragArea: NSViewRepresentable {
     final class DragView: NSView {
         override var mouseDownCanMoveWindow: Bool { true }

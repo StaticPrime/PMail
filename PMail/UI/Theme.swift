@@ -34,9 +34,12 @@ enum Theme {
 
     // MARK: Surfaces
 
-    /// The window's background, behind the panels.
+    /// A quiet ground on a panel, for a box within it.
     static let canvas = dynamic(light: 0xF6F8FC, dark: 0x1B1C1E)
-    static let canvasNS = dynamicNS(light: 0xF6F8FC, dark: 0x1B1C1E)
+    /// What's under the window's backdrops while one crossfades to the next, and the window's own colour: the foot of
+    /// Mail's.
+    static let backdropFloor = hex(0x06142E)
+    static let backdropFloorNS = hexNS(0x06142E)
     /// The white panels the lists and pages sit on.
     static let surface = dynamic(light: 0xFFFFFF, dark: 0x232427)
     static let surfaceRaised = dynamic(light: 0xFFFFFF, dark: 0x2B2C30)
@@ -61,13 +64,9 @@ enum Theme {
     static let onSelection = dynamic(light: 0x041E49, dark: 0xC2E7FF)
     /// Rows the person ticked.
     static let rowChecked = dynamic(light: 0xC2DBFF, dark: 0x3A4A63)
-    /// Rows already read.
-    static let rowRead = dynamic(light: 0xF2F6FC, dark: 0x1E1F21, lightAlpha: 0.75)
     /// The big Compose / Create button.
     static let compose = dynamic(light: 0xC2E7FF, dark: 0x004A77)
     static let onCompose = dynamic(light: 0x001D35, dark: 0xC2E7FF)
-    static let searchField = dynamic(light: 0xE9EEF6, dark: 0x2D2F33)
-    static let searchFieldFocused = dynamic(light: 0xFFFFFF, dark: 0x3A3C40)
     static let star = dynamic(light: 0xF4B400, dark: 0xFDD663)
     static let important = dynamic(light: 0xF4B400, dark: 0xFDD663)
     static let danger = dynamic(light: 0xD93025, dark: 0xF28B82)
@@ -77,8 +76,9 @@ enum Theme {
     static let now = dynamic(light: 0xEA4335, dark: 0xF28B82)
     static let chip = dynamic(light: 0xE8EAED, dark: 0x3C4043)
     static let composeHeader = dynamic(light: 0xF2F6FC, dark: 0x303134)
-    static let toast = dynamic(light: 0x303134, dark: 0xE3E3E3)
-    static let onToast = dynamic(light: 0xF2F2F2, dark: 0x202124)
+    /// The note along the bottom of the window, dark over the panel or the backdrop alike, and its words (17:1).
+    static let toast = hex(0x0E1A30)
+    static let onToast = Color.white
 
     /// Colors for avatars without pictures, picked by account or by name.
     static let avatarColors: [Color] = [0x1E8E3E, 0xD93025, 0x1A73E8, 0xE37400, 0x9334E6, 0x188038, 0xC5221F, 0x12B5CB, 0xE52592,

@@ -3,17 +3,16 @@ import Observation
 import PMailKit
 import SwiftUI
 
-/// Where the window's own buttons are, so the top bar lines up with them.
+/// What the window's frame needs to know about the window itself.
 @Observable
 final class WindowChrome {
-    /// Space to leave on the left for the close, minimize and zoom buttons.
-    var leadingInset: CGFloat = 80
-    /// The height of the band the window buttons sit in, which the top bar fills.
-    var barHeight: CGFloat = 52
+    /// Whether it's full screen, where its close, minimize and zoom buttons are hidden.
+    var isFullScreen = false
 }
 
-/// The main window: a top bar sharing the title bar's band, then mail, calendar or contacts. Menu commands come here
-/// through the responder chain.
+/// The main window: no title bar or toolbar showing, the window's buttons at the top left over the sidebar panel, and
+/// mail, calendar or contacts in their frame on the part's backdrop. Menu commands come here through the responder
+/// chain.
 final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     let app: AppModel
     let chrome = WindowChrome()
@@ -28,22 +27,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.backgroundColor = Theme.canvasNS
+        // The backdrop's own darkest blue, so nothing light shows as the window opens or grows.
+        window.backgroundColor = Theme.backdropFloorNS
         window.minSize = NSSize(width: 980, height: 620)
         window.isRestorable = false
-        // An empty toolbar makes the title bar band taller and centers the window buttons in it; the top bar draws
-        // into that band itself.
-        let toolbar = NSToolbar(identifier: "PMailWindow")
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
         super.init(window: window)
         window.delegate = self
         let host = NSHostingView(rootView: RootView(app: app, chrome: chrome))
         host.sizingOptions = []
         window.contentView = host
-        measureChrome()
         installKeyMonitor()
     }
 
@@ -59,26 +51,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 
-    // MARK: Lining up with the window buttons
+    // MARK: Full screen
 
-    private func measureChrome() {
-        guard let window else { return }
-        let band = window.frame.height - window.contentLayoutRect.height
-        if window.styleMask.contains(.fullScreen) {
-            chrome.leadingInset = 12
-            chrome.barHeight = max(band, 52)
-            return
-        }
-        chrome.barHeight = max(band, 44)
-        if let zoom = window.standardWindowButton(.zoomButton), zoom.superview != nil {
-            chrome.leadingInset = zoom.convert(zoom.bounds, to: nil).maxX + 14
-        }
-    }
-
-    func windowDidResize(_ notification: Notification) { measureChrome() }
-    func windowDidEnterFullScreen(_ notification: Notification) { measureChrome() }
-    func windowDidExitFullScreen(_ notification: Notification) { measureChrome() }
-    func windowDidBecomeKey(_ notification: Notification) { measureChrome() }
+    func windowWillEnterFullScreen(_ notification: Notification) { chrome.isFullScreen = true }
+    func windowDidExitFullScreen(_ notification: Notification) { chrome.isFullScreen = false }
 
     // MARK: Single-key shortcuts
 

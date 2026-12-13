@@ -35,28 +35,3 @@ extension View {
         }
     }
 }
-
-/// What the main window is made of: what's behind it shows through, softened, under a wash of PMail's own color.
-struct WindowBackdrop: View {
-    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
-
-    var body: some View {
-        if reducesTransparency {
-            Theme.canvas
-        } else {
-            BehindWindowBlur().overlay(Theme.canvas.opacity(0.55))
-        }
-    }
-}
-
-private struct BehindWindowBlur: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}

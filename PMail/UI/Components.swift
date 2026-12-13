@@ -2,7 +2,8 @@ import AppKit
 import PMailKit
 import SwiftUI
 
-/// A round icon button that shows a soft circle under the pointer, as every toolbar icon does.
+/// A round icon button that shows a soft circle under the pointer, as every toolbar icon does. On the backdrop, its
+/// symbol is white (or its own tint) on a frosted circle that brightens under the pointer.
 struct IconButton: View {
     let symbol: String
     let help: String
@@ -12,14 +13,15 @@ struct IconButton: View {
     var isDisabled = false
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: iconSize, weight: .regular))
-                .foregroundStyle(tint)
+                .font(.system(size: iconSize, weight: isOnBackdrop ? .semibold : .regular))
+                .foregroundStyle(symbolColor)
                 .frame(width: size, height: size)
-                .background(Circle().fill(hovering && !isDisabled ? Theme.hover : .clear))
+                .background(Circle().fill(ground))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -29,9 +31,75 @@ struct IconButton: View {
         .help(help)
         .accessibilityLabel(help)
     }
+
+    /// On the backdrop the usual greys are white (3:1 or better on the frosting); a tint of the caller's own stays.
+    private var symbolColor: Color {
+        guard isOnBackdrop else { return tint }
+        let greys = [Theme.icon, Theme.textPrimary, Theme.textSecondary, Theme.textTertiary, Theme.onSelection]
+        return greys.contains(tint) ? Theme.onBackdrop : tint
+    }
+
+    private var ground: Color {
+        let lit = hovering && !isDisabled
+        if isOnBackdrop { return .white.opacity(lit ? 0.18 : 0.08) }
+        return lit ? Theme.hover : .clear
+    }
 }
 
-/// The big pastel Compose / Create button at the top of the sidebar.
+/// A square frosted button with a white symbol, for the window's header on the backdrop, brighter under the pointer.
+/// `isOn` lights it.
+struct FrostedIconButton: View {
+    let symbol: String
+    let help: String
+    var isOn = false
+    var size: CGFloat = 34
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .frame(width: size, height: size)
+        }
+        .buttonStyle(FrostedButtonStyle(isOn: isOn))
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// The frosted look of a button on the backdrop, around whatever it shows: white on it reads at 5.8:1 or better on every
+/// backdrop at rest, and 4.3:1 or better lit or pressed.
+struct FrostedButtonStyle: ButtonStyle {
+    var isOn = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        FrostedButton(configuration: configuration, isOn: isOn)
+    }
+}
+
+private struct FrostedButton: View {
+    let configuration: ButtonStyleConfiguration
+    let isOn: Bool
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        configuration.label
+            .foregroundStyle(Theme.onBackdrop)
+            .background {
+                shape.fill(.white.opacity(configuration.isPressed ? 0.22 : isOn ? 0.22 : hovering && isEnabled ? 0.16 : 0.1))
+                shape.strokeBorder(.white.opacity(isOn ? 0.32 : 0.22))
+            }
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.45)
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The big Compose / Create button at the top of the sidebar. On the backdrop (the sidebar panel), a white paw-button
+/// capsule with the part's symbol in PMail's blue, or a white disc on the rail.
 struct BigActionButton: View {
     let title: String
     let symbol: String
@@ -40,8 +108,34 @@ struct BigActionButton: View {
     var isMenu = false
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
 
     var body: some View {
+        if isOnBackdrop {
+            onBackdropBody
+        } else {
+            onSurfaceBody
+        }
+    }
+
+    @ViewBuilder private var onBackdropBody: some View {
+        if collapsed {
+            Button(action: action) { EmptyView() }
+                .buttonStyle(WhiteDiscStyle(symbol: symbol))
+                .accessibilityLabel(title)
+        } else {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if isMenu { Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)) }
+                }
+            }
+            .buttonStyle(PawButtonStyle(symbol: symbol, look: .white))
+            .accessibilityLabel(title)
+        }
+    }
+
+    private var onSurfaceBody: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: symbol).font(.system(size: 18, weight: .medium))
@@ -60,6 +154,24 @@ struct BigActionButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel(title)
+    }
+}
+
+/// A collapsed big action button on the rail: a white disc with the symbol in PMail's blue (5.9:1), centred on the rail.
+private struct WhiteDiscStyle: ButtonStyle {
+    let symbol: String
+
+    func makeBody(configuration: Configuration) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .bold))
+            .foregroundStyle(Theme.pawPrint)
+            .frame(width: 46, height: 46)
+            .background(Circle().fill(.white.opacity(configuration.isPressed ? 0.85 : 1)).shadow(color: .black.opacity(0.25), radius: 8, y: 4))
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            // As wide as the rail's middle, from where the sidebars place it.
+            .frame(width: 64, height: 56)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
     }
 }
 
@@ -145,33 +257,45 @@ struct MenuAnchor: NSViewRepresentable {
     }
 }
 
-/// A pill button with an outline (Reply, Today, the view picker).
+/// A pill button with an outline (Reply, Today, the view picker). On the backdrop, a frosted pill with white words
+/// (4.5:1 or better), as `PillButtonStyle` draws.
 struct OutlinePillButton: View {
     let title: String
     var symbol: String?
     var height: CGFloat = 36
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 14)) }
-                Text(title).font(.pm(13, .medium))
+                if let symbol { Image(systemName: symbol).font(.system(size: 14, weight: isOnBackdrop ? .semibold : .regular)) }
+                Text(title).font(.pm(13, isOnBackdrop ? .semibold : .medium))
             }
-            .foregroundStyle(Theme.textSecondary)
+            .foregroundStyle(isOnBackdrop ? Theme.onBackdrop : Theme.textSecondary)
             .padding(.horizontal, 16)
             .frame(height: height)
-            .background(Capsule().fill(hovering ? Theme.hover : .clear))
-            .overlay(Capsule().strokeBorder(Theme.textTertiary.opacity(0.6), lineWidth: 1))
+            .background { ground }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
     }
+
+    @ViewBuilder private var ground: some View {
+        if isOnBackdrop {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            shape.fill(.white.opacity(hovering ? 0.16 : 0.1))
+            shape.strokeBorder(.white.opacity(0.22))
+        } else {
+            Capsule().fill(hovering ? Theme.hover : .clear)
+            Capsule().strokeBorder(Theme.textTertiary.opacity(0.6), lineWidth: 1)
+        }
+    }
 }
 
-/// A filled pill in the accent color (Send, Save, Join).
+/// A filled pill in the accent color (Send, Save, Join). On the backdrop, white with PMail's ink (17:1), the thing to do.
 struct FilledPillButton: View {
     let title: String
     var symbol: String?
@@ -179,6 +303,7 @@ struct FilledPillButton: View {
     var isDisabled = false
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
 
     var body: some View {
         Button(action: action) {
@@ -186,10 +311,10 @@ struct FilledPillButton: View {
                 if let symbol { Image(systemName: symbol).font(.system(size: 14, weight: .medium)) }
                 Text(title).font(.pm(13, .semibold))
             }
-            .foregroundStyle(Theme.onAccent)
+            .foregroundStyle(isOnBackdrop ? Theme.pawInk : Theme.onAccent)
             .padding(.horizontal, 20)
             .frame(height: height)
-            .background(Capsule().fill(Theme.accent))
+            .background(Capsule().fill(isOnBackdrop ? Color.white.opacity(hovering && !isDisabled ? 0.9 : 1) : Theme.accent))
             .shadow(color: .black.opacity(hovering ? 0.25 : 0), radius: 2, y: 1)
             .contentShape(Capsule())
         }
@@ -249,11 +374,15 @@ struct AccountAvatar: View {
     }
 }
 
-/// A small rounded label ("Inbox", "Work"), optionally with a remove button.
+/// A small rounded label ("Inbox", "Work"), optionally with a remove button. On a colour of its own, its words are
+/// white where white reads at 4.5:1 or better on it, and black where it doesn't (then 4.7:1 or better). On the backdrop,
+/// an uncoloured one is frosted with white words.
 struct Chip: View {
     let text: String
     var color: Color?
     var onRemove: (() -> Void)?
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
+    @Environment(\.self) private var environment
 
     var body: some View {
         HStack(spacing: 4) {
@@ -264,14 +393,27 @@ struct Chip: View {
                     .accessibilityLabel("Remove \(text)")
             }
         }
-        .foregroundStyle(color == nil ? Theme.textSecondary : .white)
+        .foregroundStyle(ink)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(RoundedRectangle(cornerRadius: 4).fill(color ?? Theme.chip))
+        .background(RoundedRectangle(cornerRadius: 4).fill(color ?? (isOnBackdrop ? Color.white.opacity(0.16) : Theme.chip)))
+    }
+
+    private var ink: Color {
+        guard let color else { return isOnBackdrop ? Theme.onBackdrop : Theme.textSecondary }
+        return Self.readsInWhite(color.resolve(in: environment)) ? .white : .black
+    }
+
+    /// Whether white words read at 4.5:1 or better on a colour; where they don't, black reads at 4.7:1 or better.
+    static func readsInWhite(_ color: Color.Resolved) -> Bool {
+        let luminance = 0.2126 * Double(color.linearRed) + 0.7152 * Double(color.linearGreen) + 0.0722 * Double(color.linearBlue)
+        return 1.05 / (luminance + 0.05) >= 4.5
     }
 }
 
-/// A row with a pill highlight, for sidebars: folders, calendar views, contact groups.
+/// A row with a pill highlight, for sidebars: folders, calendar views, contact groups. On the backdrop (the sidebar
+/// panel), white words and symbol with a frosted rounded highlight, inset from the panel's sides, as the rows of
+/// TidyPaws' and GuardDog's sidebars are: white reads at 6:1 or better on the lit row.
 struct SidebarRow<Trailing: View>: View {
     let title: String
     let symbol: String
@@ -281,8 +423,53 @@ struct SidebarRow<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
 
     var body: some View {
+        Group {
+            if isOnBackdrop { onBackdropRow } else { onSurfaceRow }
+        }
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var onBackdropRow: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let strong = isSelected || isBold
+        return Button(action: action) {
+            HStack(spacing: 0) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(symbolColor ?? Theme.onBackdrop)
+                    .frame(width: 20)
+                    .padding(.trailing, 12)
+                Text(title)
+                    .font(.pm(13.5, strong ? .semibold : .regular))
+                    .foregroundStyle(Theme.onBackdrop)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                trailing()
+                    .font(.pm(12, strong ? .bold : .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.onBackdrop)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background {
+                if isSelected {
+                    shape.fill(.white.opacity(0.14))
+                    shape.strokeBorder(.white.opacity(0.14))
+                } else if hovering {
+                    shape.fill(.white.opacity(0.07))
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+    }
+
+    private var onSurfaceRow: some View {
         Button(action: action) {
             HStack(spacing: 0) {
                 Image(systemName: symbol)
@@ -308,8 +495,6 @@ struct SidebarRow<Trailing: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -320,17 +505,19 @@ extension SidebarRow where Trailing == EmptyView {
     }
 }
 
-/// A checkbox drawn the same way in every row.
+/// A checkbox drawn the same way in every row. On the backdrop, white.
 struct CheckBox: View {
     let isOn: Bool
     let help: String
     let toggle: () -> Void
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
 
     var body: some View {
         Button(action: toggle) {
             Image(systemName: isOn ? "checkmark.square.fill" : "square")
-                .font(.system(size: 16))
-                .foregroundStyle(isOn ? Theme.textPrimary : Theme.textTertiary)
+                .font(.system(size: 16, weight: isOnBackdrop ? .medium : .regular))
+                .foregroundStyle(isOnBackdrop ? (isOn ? Theme.onBackdrop : Theme.onBackdropSecondary)
+                                              : (isOn ? Theme.textPrimary : Theme.textTertiary))
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
         }
@@ -341,36 +528,50 @@ struct CheckBox: View {
     }
 }
 
-/// The white rounded panel the lists and pages sit on, solid so they read well, floating on the window's glass.
+/// The solid panel a part's lists and pages sit on, floating on the backdrop with rounded corners. It follows the Mac's
+/// light or dark, and what's on it keeps `Theme`'s usual colours.
 struct Panel<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: FrameMetrics.panelRadius, style: .continuous)
         content()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.divider.opacity(0.6), lineWidth: 0.5))
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.surface)
-                .shadow(color: .black.opacity(0.08), radius: 10, y: 3))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.12)))
+            // The shadow is the panel's shape's alone, so what scrolls on the panel doesn't redraw it.
+            .background(shape.fill(Theme.surface).shadow(color: .black.opacity(0.3), radius: 14, y: 6))
     }
 }
 
-/// A message across the top of a panel: an error, an offline note, a sign-in request.
+/// A message across the top of a panel: an error, an offline note, a sign-in request. On the backdrop, a darker strip
+/// as `BackdropNote` is, its symbol in the caution colour and its words white.
 struct Banner: View {
     let text: String
     var symbol = "exclamationmark.triangle"
     var actionTitle: String?
     var action: (() -> Void)?
     var onDismiss: (() -> Void)?
+    @Environment(\.isOnBackdrop) private var isOnBackdrop
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(Theme.danger)
-            Text(text).font(.pm(12.5)).foregroundStyle(Theme.textPrimary).lineLimit(2).textSelection(.enabled)
+            Image(systemName: symbol)
+                .font(isOnBackdrop ? .body.weight(.semibold) : nil)
+                .foregroundStyle(isOnBackdrop ? Theme.onBackdropCaution : Theme.danger)
+            Text(text)
+                .font(.pm(12.5))
+                .foregroundStyle(isOnBackdrop ? Theme.onBackdrop : Theme.textPrimary)
+                .lineLimit(2)
+                .textSelection(.enabled)
             Spacer()
             if let actionTitle, let action {
-                Button(actionTitle, action: action).buttonStyle(.link).font(.pm(12.5, .medium))
+                if isOnBackdrop {
+                    Button(actionTitle, action: action).buttonStyle(PillButtonStyle(compact: true))
+                } else {
+                    Button(actionTitle, action: action).buttonStyle(.link).font(.pm(12.5, .medium))
+                }
             }
             if let onDismiss {
                 IconButton(symbol: "xmark", help: "Dismiss", size: 24, iconSize: 10, action: onDismiss)
@@ -378,7 +579,17 @@ struct Banner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Theme.danger.opacity(0.08))
+        .background { ground }
+    }
+
+    @ViewBuilder private var ground: some View {
+        if isOnBackdrop {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            shape.fill(.black.opacity(0.24))
+            shape.strokeBorder(.white.opacity(0.1))
+        } else {
+            Theme.danger.opacity(0.08)
+        }
     }
 }
 
