@@ -35,9 +35,13 @@ struct ContactEditor: View {
             HStack(spacing: 12) {
                 IconButton(symbol: "xmark", help: "Close without saving") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Text(isNew ? "Create contact" : "Edit contact").font(.pm(18)).foregroundStyle(Theme.textPrimary)
+                Text(isNew ? "Create contact" : "Edit contact")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                FilledPillButton(title: isSaving ? "Saving…" : "Save", isDisabled: isSaving || cleaned.isEmpty) { save() }
+                PawButton(isSaving ? "Saving…" : "Save", look: .blue, busy: isSaving, compact: true) { save() }
+                    .disabled(isSaving || cleaned.isEmpty)
                     .keyboardShortcut("s", modifiers: .command)
             }
             .padding(.horizontal, 20)
@@ -50,7 +54,7 @@ struct ContactEditor: View {
                         Avatar(name: contact.displayName, email: contact.emails.first?.value ?? "", size: 110, imageData: contact.photoData)
                         Spacer()
                     }
-                    section("person") {
+                    section("person", 0) {
                         if showsMoreNames { TextField("Prefix", text: $contact.prefix) }
                         TextField("First name", text: $contact.givenName)
                         if showsMoreNames { TextField("Middle name", text: $contact.middleName) }
@@ -61,18 +65,18 @@ struct ContactEditor: View {
                         }
                         Button(showsMoreNames ? "Show less" : "Show more") { showsMoreNames.toggle() }.buttonStyle(.link).font(.pm(12.5))
                     }
-                    section("building.2") {
+                    section("building.2", 1) {
                         TextField("Company", text: $contact.company)
                         TextField("Job title", text: $contact.jobTitle)
                         TextField("Department", text: $contact.department)
                     }
-                    section("envelope") {
+                    section("envelope", 2) {
                         labeledList($contact.emails, placeholder: "Email", labels: ["home", "work", "other"], defaultLabel: "home")
                     }
-                    section("phone") {
+                    section("phone", 3) {
                         labeledList($contact.phones, placeholder: "Phone", labels: ["mobile", "home", "work", "main", "other"], defaultLabel: "mobile")
                     }
-                    section("mappin.and.ellipse") {
+                    section("mappin.and.ellipse", 4) {
                         ForEach(contact.addresses.indices, id: \.self) { index in
                             VStack(alignment: .leading, spacing: 6) {
                                 TextField("Street address", text: $contact.addresses[index].street)
@@ -94,14 +98,18 @@ struct ContactEditor: View {
                         }
                         Button("Add address") { contact.addresses.append(PostalAddress(label: "home")) }.buttonStyle(.link).font(.pm(12.5))
                     }
-                    section("gift") {
-                        Toggle("Birthday", isOn: $hasBirthday).toggleStyle(.checkbox)
+                    section("gift", 5) {
+                        HStack(spacing: 8) {
+                            Toggle("Birthday", isOn: $hasBirthday).toggleStyle(TickBoxStyle())
+                            Text("Birthday").onTapGesture { hasBirthday.toggle() }.accessibilityHidden(true)
+                        }
+                        .padding(.top, 4)
                         if hasBirthday { DatePicker("Birthday", selection: $birthday, displayedComponents: .date).labelsHidden() }
                     }
-                    section("note.text") {
+                    section("note.text", 6) {
                         TextField("Notes", text: $contact.notes, axis: .vertical).lineLimit(3...8)
                     }
-                    section("tag") {
+                    section("tag", 7) {
                         HStack(spacing: 6) {
                             ForEach(contact.labels, id: \.self) { label in
                                 Chip(text: label) { contact.labels.removeAll { $0 == label } }
@@ -127,9 +135,10 @@ struct ContactEditor: View {
         .background(Theme.surface)
     }
 
-    private func section(_ symbol: String, @ViewBuilder content: () -> some View) -> some View {
+    /// One part of the form beside its icon tile, each part in its own colour.
+    private func section(_ symbol: String, _ index: Int, @ViewBuilder content: () -> some View) -> some View {
         HStack(alignment: .top, spacing: 16) {
-            Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(Theme.icon).frame(width: 22).padding(.top, 5)
+            IconTile(symbol: symbol, palette: .at(index), size: 28)
             VStack(alignment: .leading, spacing: 8) { content() }
         }
     }

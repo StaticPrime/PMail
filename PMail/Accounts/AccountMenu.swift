@@ -19,9 +19,12 @@ struct AccountMenu: View {
                 .overlay(alignment: .trailing) { IconButton(symbol: "xmark", help: "Close", size: 28, iconSize: 11, action: dismiss) }
                 .padding(.bottom, 14)
                 AccountAvatar(account: current, size: 80)
+                    .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                 Text("Hi, \(current.name.split(separator: " ").first.map(String.init) ?? current.email)!")
-                    .font(.pm(22))
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .padding(.top, 10)
                 HStack(spacing: 6) {
                     ProviderLogo(kind: current.kind, size: 14)
@@ -49,13 +52,10 @@ struct AccountMenu: View {
                     app.sheet = .addAccount(nil)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.surface.opacity(0.6)))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface.opacity(0.7)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.divider.opacity(0.7)))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .padding(.top, 18)
-            Text("No ads, no tracking.")
-                .font(.pm(11))
-                .foregroundStyle(Theme.textTertiary)
-                .padding(.top, 14)
         }
         .padding(18)
         .frame(width: 380)
@@ -94,6 +94,7 @@ private struct AccountRow: View {
     }
 }
 
+/// A row of the menu that does something, with its symbol on a tile as wide as an account's picture.
 private struct MenuRow: View {
     let symbol: String
     let title: String
@@ -103,7 +104,7 @@ private struct MenuRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: symbol).font(.system(size: 16)).foregroundStyle(Theme.icon).frame(width: 32)
+                IconTile(symbol: symbol, palette: .blue, size: 32)
                 Text(title).font(.pm(13, .medium)).foregroundStyle(Theme.textPrimary)
                 Spacer()
             }
@@ -117,7 +118,6 @@ private struct MenuRow: View {
     }
 }
 
-/// An account's settings: the name on sent mail, the signature, its servers, signing in again and removing it.
 /// Who the account is: its picture, address and kind.
 struct AccountHeader: View {
     let account: Account
@@ -126,7 +126,7 @@ struct AccountHeader: View {
         HStack(spacing: 14) {
             AccountAvatar(account: account, size: 40)
             VStack(alignment: .leading, spacing: 1) {
-                Text(account.email).font(.pm(16, .medium))
+                Text(account.email).font(.system(size: 16, weight: .semibold, design: .rounded))
                 HStack(spacing: 5) {
                     ProviderLogo(kind: account.kind, size: 13)
                     Text(account.kind == .other ? "Mail account" : "\(account.kind.displayName) account").font(.pm(12)).foregroundStyle(Theme.textSecondary)
@@ -174,7 +174,7 @@ struct AccountSettingsSections: View {
                         ForEach(RemoveFromServer.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
                 } footer: {
-                    Text("PMail keeps everything it downloads. A message removed from the server stays in PMail, but other devices can’t download it anymore.")
+                    Text("A message removed from the server stays in PMail, but other devices can’t download it anymore.")
                         .font(.pm(11.5)).foregroundStyle(.secondary)
                 }
             }
@@ -202,6 +202,8 @@ struct AccountSettingsSections: View {
     }
 }
 
+/// An account's settings, from the account menu: the name on sent mail, the signature, its servers, signing in again
+/// and removing it.
 struct AccountSettingsView: View {
     let app: AppModel
     @State var account: Account
@@ -221,7 +223,7 @@ struct AccountSettingsView: View {
             .formStyle(.grouped)
             HStack {
                 Spacer()
-                FilledPillButton(title: "Save") {
+                PawButton("Save", look: .blue, compact: true) {
                     app.accounts.update(account)
                     app.show("Account settings saved.")
                     dismiss()

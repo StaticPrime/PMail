@@ -10,6 +10,8 @@ struct AddAccountView: View {
     @State private var kind: AccountKind?
     /// An address one sign-in hands to another (an address whose mail turned out to be with Google, say).
     @State private var handedEmail = ""
+    /// How tall Other mail account's step needs the sheet: every setting needs the most room.
+    @State private var otherHeight: CGFloat = 420
     @Environment(\.dismiss) private var dismiss
 
     init(app: AppModel, initialKind: AccountKind?) {
@@ -31,19 +33,17 @@ struct AddAccountView: View {
             Group {
                 switch kind {
                 case nil:
-                    VStack(spacing: 18) {
-                        Text("Add an account").font(.pm(24)).foregroundStyle(Theme.textPrimary)
-                        Text("Mail, calendar and contacts from the account all show in PMail, and switching accounts switches all three.")
-                            .font(.pm(13)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).frame(maxWidth: 440)
+                    VStack(spacing: 22) {
+                        SheetTitle(text: "Add an account")
                         ProviderGrid(app: app) { kind = $0 }
-                            .padding(.top, 6)
                     }
+                    .padding(.top, 24)
                 case .google?, .microsoft?:
                     BrowserSignIn(app: app, kind: kind!, initialEmail: handedEmail) { dismiss() } useOther: { kind = .other }
                 case .icloud?:
                     ICloudSignIn(app: app, initialEmail: handedEmail) { dismiss() }
                 case .other?:
-                    OtherAccountSignIn(app: app) { dismiss() } useProvider: { provider, address in
+                    OtherAccountSignIn(app: app, height: $otherHeight) { dismiss() } useProvider: { provider, address in
                         handedEmail = address
                         kind = provider
                     }
@@ -53,8 +53,33 @@ struct AddAccountView: View {
             .padding(.bottom, 30)
             Spacer(minLength: 0)
         }
-        .frame(width: 640, height: kind == .other ? 680 : 520)
+        .frame(width: 640, height: height)
         .background(Theme.surface)
+    }
+}
+
+/// A step's title, big and rounded.
+private struct SheetTitle: View {
+    let text: String
+    var size: CGFloat = 26
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size, weight: .bold, design: .rounded))
+            .foregroundStyle(Theme.textPrimary)
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension AddAccountView {
+    /// The sheet's height for the step showing: the choice is short, every setting the tallest.
+    private var height: CGFloat {
+        switch kind {
+        case nil: 360
+        case .other?: otherHeight
+        default: 520
+        }
     }
 }
 
@@ -79,7 +104,7 @@ private struct BrowserSignIn: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            ProviderLogo(kind: kind, size: 56)
+            ProviderBadge(kind: kind, size: 64)
                 .onAppear { if email.isEmpty { email = initialEmail } }
                 #if DEBUG
                 // `-PMAdminApproval YES` shows what an organization that approves apps itself gets.
@@ -87,11 +112,11 @@ private struct BrowserSignIn: View {
                     if UserDefaults.standard.bool(forKey: "PMAdminApproval") { approvalLink = app.oauth.provider(for: kind)?.adminApprovalURL }
                 }
                 #endif
-            Text("Sign in with \(kind.displayName)").font(.pm(24)).foregroundStyle(Theme.textPrimary)
+            SheetTitle(text: "Sign in with \(kind.displayName)")
             if let provider = app.oauth.provider(for: kind) {
                 // Making room for why signing in stopped, when the organization has to approve PMail.
                 if approvalLink == nil {
-                    Text("A \(kind.displayName) sign-in window opens. PMail never sees your password: \(kind.displayName) gives it a key to your mail, calendars and contacts that you can take back at any time.")
+                    Text("A \(kind.displayName) sign-in window opens.")
                         .font(.pm(13)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).frame(maxWidth: 460)
                 }
                 VStack(spacing: 6) {
@@ -117,7 +142,7 @@ private struct BrowserSignIn: View {
                     }
                 }
                 .padding(18)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.canvas))
             }
             if let approvalLink { adminApproval(approvalLink) }
             if let error {
@@ -148,7 +173,7 @@ private struct BrowserSignIn: View {
             }
         }
         .padding(18)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.canvas))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.canvas))
     }
 
     private func start(_ provider: OAuthProvider) {
@@ -178,7 +203,8 @@ private struct BrowserSignIn: View {
     }
 }
 
-/// "Sign in with Google" / "Sign in with Microsoft", in the providers' own button style: white, with the mark.
+/// "Sign in with Google" / "Sign in with Microsoft", in the providers' own button style, white with the mark, as their
+/// sign-in rules ask (so not a paw button).
 private struct ProviderSignInButton: View {
     let kind: AccountKind
     let isWorking: Bool
@@ -220,10 +246,10 @@ private struct ICloudSignIn: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            ProviderLogo(kind: .icloud, size: 56)
+            ProviderBadge(kind: .icloud, size: 64)
                 .onAppear { if email.isEmpty { email = initialEmail } }
-            Text("Add your iCloud account").font(.pm(24)).foregroundStyle(Theme.textPrimary)
-            Text("iCloud asks other apps for an app-specific password instead of your Apple Account password. Make one at account.apple.com under Sign-In and Security ▸ App-Specific Passwords, and paste it here.")
+            SheetTitle(text: "Add your iCloud account")
+            Text("iCloud needs an app-specific password. Make one at account.apple.com under Sign-In and Security ▸ App-Specific Passwords, and paste it here.")
                 .font(.pm(12.5)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).frame(maxWidth: 480)
             Button("Open account.apple.com") { NSWorkspace.shared.open(URL(string: "https://account.apple.com/account/manage")!) }
                 .buttonStyle(.link).font(.pm(12.5))
@@ -241,7 +267,8 @@ private struct ICloudSignIn: View {
                 Button("My Apple Account uses a different email address") { showsAppleAccount = true }.buttonStyle(.link).font(.pm(12))
             }
             if let error { Text(error).font(.pm(12.5)).foregroundStyle(Theme.danger).multilineTextAlignment(.center).frame(maxWidth: 480).textSelection(.enabled) }
-            FilledPillButton(title: isWorking ? "Checking…" : "Sign In", isDisabled: isWorking || !email.contains("@") || password.isEmpty) { add() }
+            PawButton(isWorking ? "Checking…" : "Sign In", look: .blue, busy: isWorking) { add() }
+                .disabled(isWorking || !email.contains("@") || password.isEmpty)
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.top, 4)
@@ -276,6 +303,8 @@ private struct ICloudSignIn: View {
 /// types them, where it can't), shows what it found, and signs in.
 private struct OtherAccountSignIn: View {
     let app: AppModel
+    /// How tall the sheet needs to be for the step showing.
+    @Binding var height: CGFloat
     let done: () -> Void
     /// The address's mail is with a provider PMail signs in to its own way: that sign-in, with the address.
     let useProvider: (AccountKind, String) -> Void
@@ -313,8 +342,8 @@ private struct OtherAccountSignIn: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 14) {
-                ProviderLogo(kind: .other, size: 40)
-                Text("Add a mail account").font(.pm(22)).foregroundStyle(Theme.textPrimary)
+                ProviderBadge(kind: .other, size: 40)
+                SheetTitle(text: "Add a mail account", size: 22)
             }
             #if DEBUG
             .onAppear { showSampleLookup() }
@@ -326,6 +355,14 @@ private struct OtherAccountSignIn: View {
             case let .settings(notFound): settingsStep(notFound: notFound)
             }
             if let error { Text(error).font(.pm(12.5)).foregroundStyle(Theme.danger).multilineTextAlignment(.center).frame(maxWidth: 520).textSelection(.enabled) }
+        }
+        .onChange(of: step, initial: true) {
+            height = switch step {
+            case .settings: 680
+            case .found: 520
+            case .provider: 480
+            case .address, .lookingUp: 420
+            }
         }
     }
 
@@ -341,13 +378,10 @@ private struct OtherAccountSignIn: View {
                     TextField("Your name", text: $name)
                     TextField("Email address", text: $email, prompt: Text("name@example.com"))
                     SecureField("Password", text: $password)
-                } footer: {
-                    Text("PMail finds your mail servers from your address, asking only your mail provider’s own servers.")
-                        .font(.pm(11.5)).foregroundStyle(Theme.textTertiary)
                 }
             }
             .formStyle(.grouped)
-            .frame(height: 240)
+            .frame(height: 180)
             .disabled(step == .lookingUp)
             if step == .lookingUp {
                 HStack(spacing: 8) {
@@ -360,8 +394,8 @@ private struct OtherAccountSignIn: View {
                 Button("Set Up Manually") { showSettings(notFound: false) }
                     .buttonStyle(.link).disabled(step == .lookingUp)
                 Spacer()
-                FilledPillButton(title: step == .lookingUp ? "Finding Settings…" : "Continue",
-                                 isDisabled: step == .lookingUp || !address.contains("@") || password.isEmpty) { findSettings() }
+                PawButton(step == .lookingUp ? "Finding Settings…" : "Continue", look: .blue, busy: step == .lookingUp, compact: true) { findSettings() }
+                    .disabled(step == .lookingUp || !address.contains("@") || password.isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -409,11 +443,14 @@ private struct OtherAccountSignIn: View {
     private func foundStep(_ found: FoundMailSettings) -> some View {
         let incoming = usesPOP ? found.otherIncoming ?? found.incoming : found.incoming
         return VStack(spacing: 14) {
-            Label("Settings found for \(domain).", systemImage: "checkmark.circle.fill")
-                .font(.pm(13.5, .medium)).foregroundStyle(Theme.success)
-                .padding(.horizontal, 14).frame(height: 36).frame(maxWidth: .infinity)
-                .background(Theme.success.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-            Text(Self.describe(found.source, domain: domain)).font(.pm(12)).foregroundStyle(Theme.textTertiary)
+            // The tick in green on its tint (4.4:1 light, 6.5:1 dark), the words in the usual colour.
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success).accessibilityHidden(true)
+                Text("Settings found for \(domain).").foregroundStyle(Theme.textPrimary)
+            }
+            .font(.pm(13.5, .semibold))
+            .padding(.horizontal, 14).frame(height: 38).frame(maxWidth: .infinity)
+            .background(Theme.success.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             if found.otherIncoming != nil {
                 Picker("Incoming mail", selection: $usesPOP) {
                     Text("IMAP").tag(false)
@@ -429,7 +466,7 @@ private struct OtherAccountSignIn: View {
                 ServerSummary(title: "Outgoing (SMTP)", symbol: "tray.and.arrow.up", server: found.outgoing)
             }
             VStack(spacing: 4) {
-                Text("User name: \(incoming.username) · Signs in with your password")
+                Text("User name: \(incoming.username)")
                 Text(found.calendarServer == nil && found.contactsServer == nil
                      ? "Calendar and contacts stay on this Mac. Add their servers under Edit Settings."
                      : "Calendar and contacts: \(found.calendarServer?.host ?? found.contactsServer?.host ?? "")")
@@ -440,18 +477,10 @@ private struct OtherAccountSignIn: View {
                 Button("Edit Settings") { step = .settings(notFound: false) }.buttonStyle(.link)
                 Spacer()
                 OutlinePillButton(title: "Back") { step = .address }
-                FilledPillButton(title: isWorking ? "Checking…" : "Sign In", isDisabled: isWorking) { add() }
+                PawButton(isWorking ? "Checking…" : "Sign In", look: .blue, busy: isWorking, compact: true) { add() }
+                    .disabled(isWorking)
                     .keyboardShortcut(.defaultAction)
             }
-        }
-    }
-
-    static func describe(_ source: FoundMailSettings.Source, domain: String) -> String {
-        switch source {
-        case .knownProvider: "From PMail’s list of mail providers."
-        case .setupFile: "From the settings \(domain) publishes."
-        case .dnsRecords: "From \(domain)’s DNS records."
-        case .triedServers: "\(domain)’s mail servers answered at these names."
         }
     }
 
@@ -477,13 +506,15 @@ private struct OtherAccountSignIn: View {
     private func providerStep(_ kind: AccountKind) -> some View {
         VStack(spacing: 14) {
             Spacer(minLength: 10)
-            ProviderLogo(kind: kind, size: 52)
-            Text("Mail for \(domain) is with \(kind.displayName).").font(.pm(18)).foregroundStyle(Theme.textPrimary)
+            ProviderBadge(kind: kind, size: 56)
+            Text("Mail for \(domain) is with \(kind.displayName).")
+                .font(.system(size: 18, weight: .semibold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
             Text(kind == .icloud
                  ? "Add it as an iCloud account, with an app-specific password from account.apple.com."
-                 : "Sign in with \(kind.displayName) to add it. PMail never sees your password.")
+                 : "Sign in with \(kind.displayName) to add it.")
                 .font(.pm(13)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).frame(maxWidth: 440)
-            FilledPillButton(title: kind == .icloud ? "Add as an iCloud Account" : "Sign In with \(kind.displayName)") { useProvider(kind, address) }
+            PawButton(kind == .icloud ? "Add as an iCloud Account" : "Sign In with \(kind.displayName)", look: .blue) { useProvider(kind, address) }
                 .keyboardShortcut(.defaultAction)
             Button("Use a password and server settings instead") { showSettings(notFound: false) }.buttonStyle(.link)
             Spacer(minLength: 0)
@@ -540,9 +571,6 @@ private struct OtherAccountSignIn: View {
                     TextField("Contacts (CardDAV) server", text: $contactsURL, prompt: Text("Optional, https://…"))
                 } header: {
                     Text("Calendar and contacts")
-                } footer: {
-                    Text("Without servers here, PMail keeps this account’s calendar and contacts on this Mac.")
-                        .font(.pm(11.5)).foregroundStyle(Theme.textTertiary)
                 }
             }
             .formStyle(.grouped)
@@ -553,8 +581,8 @@ private struct OtherAccountSignIn: View {
             HStack(spacing: 10) {
                 OutlinePillButton(title: "Back") { step = .address }
                 Spacer()
-                FilledPillButton(title: isWorking ? "Checking…" : "Sign In", isDisabled: isWorking || !address.contains("@") || password.isEmpty
-                                 || incomingHost.isEmpty || outgoingHost.isEmpty) { add() }
+                PawButton(isWorking ? "Checking…" : "Sign In", look: .blue, busy: isWorking, compact: true) { add() }
+                    .disabled(isWorking || !address.contains("@") || password.isEmpty || incomingHost.isEmpty || outgoingHost.isEmpty)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -617,7 +645,10 @@ private struct ServerSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: symbol).font(.pm(13, .medium)).foregroundStyle(Theme.textPrimary)
+            HStack(spacing: 10) {
+                IconTile(symbol: symbol, palette: .blue, size: 26)
+                Text(title).font(.pm(13, .semibold)).foregroundStyle(Theme.textPrimary)
+            }
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
                 row("Server", server.host)
                 row("Port", String(server.port))
@@ -626,8 +657,8 @@ private struct ServerSummary: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.divider))
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.divider))
     }
 
     private func row(_ label: String, _ value: String) -> some View {

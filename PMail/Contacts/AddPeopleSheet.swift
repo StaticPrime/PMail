@@ -27,28 +27,42 @@ struct AddPeopleSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add to Contacts").font(.pm(20)).foregroundStyle(Theme.textPrimary)
-            Text("People you wrote to who aren’t in your contacts yet.").font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
+            HStack(spacing: 12) {
+                IconTile(symbol: "person.2.fill", palette: .blue, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Add to Contacts")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("People you wrote to who aren’t in your contacts yet.").font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
+                }
+            }
             ScrollView {
-                VStack(spacing: 10) {
+                VStack(spacing: 0) {
                     ForEach($rows) { $row in
                         HStack(spacing: 10) {
-                            Toggle("Add \(row.email)", isOn: $row.adds).toggleStyle(.checkbox).labelsHidden()
+                            Toggle("Add \(row.email)", isOn: $row.adds).toggleStyle(TickBoxStyle())
                             TextField("First name", text: $row.givenName).textFieldStyle(.roundedBorder).frame(width: 130)
                             TextField("Last name", text: $row.familyName).textFieldStyle(.roundedBorder).frame(width: 130)
-                            Text(row.email).font(.pm(12.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                            Text(row.email).font(.pm(12.5)).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
                         .opacity(row.adds ? 1 : 0.55)
+                        if row.id != rows.last?.id { Divider().overlay(Theme.divider).padding(.leading, 42) }
                     }
                 }
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surfaceRaised))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.divider))
             }
             .frame(maxHeight: 280)
             HStack(spacing: 12) {
                 Spacer()
                 Button("Not Now") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                FilledPillButton(title: isSaving ? "Adding…" : "Add to Contacts", isDisabled: isSaving || !rows.contains(where: \.adds)) { add() }
+                PawButton(isSaving ? "Adding…" : "Add to Contacts", look: .blue, busy: isSaving, compact: true) { add() }
+                    .disabled(isSaving || !rows.contains(where: \.adds))
                     .keyboardShortcut(.defaultAction)
             }
         }
