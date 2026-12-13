@@ -124,4 +124,16 @@ import Testing
         #expect(again.contains(#"src="https://example.com/logo.png" width="96" height="32""#))
         #expect(again.contains(#"href="https://puggle.example/""#) && again.contains("Georgia") && again.contains("<b>"))
     }
+
+    @MainActor @Test func textFromHTMLWithoutAColorShowsInTheTextColor() {
+        let text = RichTextHTML.attributedString(fromHTML: #"<b>Jamie Rivera</b> · <span style="color:#d93025">Puggle</span>"#)
+        var colors: [String: NSColor] = [:]
+        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            colors[(text.string as NSString).substring(with: range)] = value as? NSColor
+        }
+        let plain = colors.first { $0.key.contains("Jamie") }?.value
+        #expect(plain == NSColor.textColor, "so it reads in Dark Mode")
+        #expect(colors.first { $0.key.contains("Puggle") }?.value != NSColor.textColor, "a color of its own stays")
+        #expect(!RichTextHTML.html(from: text).contains("color:#000000"))
+    }
 }

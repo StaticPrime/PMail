@@ -151,10 +151,12 @@ public enum RichTextHTML {
                                                         documentAttributes: nil) else {
             return NSAttributedString(string: html)
         }
-        // Black text is written black; it shows in the text color, so it reads in Dark Mode.
+        // Black text, and text with no color of its own (as newer macOS reads it), shows in the text color, so it
+        // reads in Dark Mode.
         read.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: read.length)) { value, range, _ in
-            guard let color = (value as? NSColor)?.usingColorSpace(.sRGB),
-                  color.redComponent + color.greenComponent + color.blueComponent < 0.15 else { return }
+            if let color = value as? NSColor {
+                guard let rgb = color.usingColorSpace(.sRGB), rgb.redComponent + rgb.greenComponent + rgb.blueComponent < 0.15 else { return }
+            }
             read.addAttribute(.foregroundColor, value: NSColor.textColor, range: range)
         }
         // The pictures from the web go back where they were.
