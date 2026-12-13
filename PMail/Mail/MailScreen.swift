@@ -2,29 +2,31 @@ import AppKit
 import PMailKit
 import SwiftUI
 
-/// Mail: the sidebar with Compose and the folders, and the list or the open conversation on its panel.
+/// Mail: the sidebar with Compose and the folders, the folder (or the search) as the page's title, and the list or
+/// the open conversation on its panel. Mail has no controls in the header: the list's toolbar acts on the rows under it,
+/// so it stays on the panel with them.
 struct MailScreen: View {
     let app: AppModel
     let session: AccountSession
     let mail: MailViewModel
 
     var body: some View {
-        ModuleFrame(app: app, title: title) {
+        ModuleFrame(app: app, title: mail.listTitle) {
             MailSidebar(app: app, mail: mail)
         } content: {
-                VStack(spacing: 0) {
-                    if mail.needsSignIn {
-                        Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
-                               actionTitle: "Sign In…") { app.sheet = .addAccount(session.account.kind) }
-                    } else if mail.isOffline {
-                        OfflineBanner()
-                    }
-                    if mail.openConversation != nil {
-                        ConversationView(app: app, session: session, mail: mail)
-                    } else {
-                        MessageList(app: app, mail: mail)
-                    }
+            VStack(spacing: 0) {
+                if mail.needsSignIn {
+                    Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
+                           actionTitle: "Sign In…") { app.sheet = .addAccount(session.account.kind) }
+                } else if mail.isOffline {
+                    OfflineBanner()
                 }
+                if mail.openConversation != nil {
+                    ConversationView(app: app, session: session, mail: mail)
+                } else {
+                    MessageList(app: app, mail: mail)
+                }
+            }
         }
         .sheet(item: Binding(get: { mail.labelEditor }, set: { mail.labelEditor = $0 })) { editing in
             LabelEditorView(mail: mail, editing: editing)
@@ -44,18 +46,13 @@ struct MailScreen: View {
             }
             Button("Cancel", role: .cancel) { mail.spamReport = nil }
         } message: { _ in
-            Text("Mail from blocked senders goes to \(mail.spamFolderName) as it arrives. You can unblock them in Settings.")
+            Text("Mail from blocked senders goes to \(mail.spamFolderName) as it arrives.")
         }
-    }
-
-    /// The folder showing, or what was searched for.
-    private var title: String {
-        if mail.activeSearch != nil { return "Search Results" }
-        return mail.currentFolder.map { mail.displayName(for: $0) } ?? "All Mail"
     }
 }
 
-/// Compose, then the folders and labels.
+/// Compose, then the folders and labels, on the dark sidebar panel: white words, and only the counts that matter (the
+/// inbox's unread mail, and the Outbox while mail waits there). Folded away, Compose and the main folders as icons.
 struct MailSidebar: View {
     let app: AppModel
     let mail: MailViewModel
@@ -65,7 +62,8 @@ struct MailSidebar: View {
         let expanded = app.isSidebarExpanded
         VStack(alignment: .leading, spacing: 0) {
             BigActionButton(title: "Compose", symbol: "pencil", collapsed: !expanded) { app.compose() }
-                .padding(.leading, expanded ? 8 : 8)
+                .frame(maxWidth: expanded ? nil : .infinity)
+                .padding(.leading, expanded ? 8 : 0)
                 .padding(.bottom, 16)
                 .help("Compose a new message (C)")
             if expanded {
@@ -116,58 +114,64 @@ struct MailSidebar: View {
                 }
                 .scrollIndicators(.never)
             } else {
-                VStack(spacing: 4) {
+                VStack(spacing: 6) {
                     ForEach(mail.primaryFolders) { folder in
+                        let selected = mail.selectedFolderID == folder.id && mail.activeSearch == nil
+                        // White on the dark panel, the chosen one on frosted glass (white on it reads at 4:1 or better).
                         IconButton(symbol: mail.symbol(for: folder), help: mail.displayName(for: folder), size: 40, iconSize: 16,
-                                   tint: mail.selectedFolderID == folder.id ? Theme.onSelection : Theme.icon) {
+                                   tint: Theme.onBackdrop) {
                             mail.select(folderID: folder.id)
                         }
-                        .background(Circle().fill(mail.selectedFolderID == folder.id ? Theme.selection : .clear))
+                        .background(Circle().fill(.white.opacity(selected ? 0.18 : 0)))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(.leading, 16)
+                .frame(maxWidth: .infinity)
             }
             Spacer(minLength: 0)
         }
-        .frame(width: expanded ? 256 : 80, alignment: .leading)
+        // As wide as it's given, up to its own width.
+        .frame(maxWidth: expanded ? 256 : 80, alignment: .leading)
         .confirmationDialog("Delete the label “\(labelToDelete?.name ?? "")”?",
                             isPresented: Binding(get: { labelToDelete != nil }, set: { if !$0 { labelToDelete = nil } }),
                             presenting: labelToDelete) { label in
             Button("Delete Label", role: .destructive) { mail.deleteLabel(label) }
             Button("Cancel", role: .cancel) { labelToDelete = nil }
-        } message: { _ in
-            Text("Conversations with it keep everything else; only the label goes.")
         }
     }
 
     private func sectionHeader(_ title: String, @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
         HStack {
             Text(title)
-                .font(.pm(15, .medium))
-                .foregroundStyle(Theme.textPrimary)
+                .font(.pm(12.5, .semibold))
+                .foregroundStyle(Theme.onBackdropSecondary)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing()
         }
         .padding(.leading, 26)
         .padding(.trailing, 8)
-        .padding(.top, 18)
+        .padding(.top, 20)
         .padding(.bottom, 6)
     }
 
     private func folderRow(_ folder: MailFolder, depth: Int = 0) -> some View {
-        let count = [.drafts, .scheduled, .outbox].contains(folder.role) ? (folder.totalCount ?? 0) : folder.unreadCount
         let selected = mail.selectedFolderID == folder.id && mail.activeSearch == nil
-        // Counts only where they mean something: unread in the inbox, spam and labels, and how many drafts there are.
-        let showsCount = count > 0 && [nil, .inbox, .drafts, .spam, .outbox, .scheduled].contains(folder.role)
+        // One count at most: the inbox's unread mail, and the Outbox's while mail waits there to go.
+        let count = switch folder.role {
+        case .inbox?: folder.unreadCount
+        case .outbox?: folder.totalCount ?? 0
+        default: 0
+        }
         return SidebarRow(title: mail.displayName(for: folder), symbol: mail.symbol(for: folder), isSelected: selected,
-                          isBold: showsCount && folder.role != .drafts, symbolColor: Theme.color(hexString: folder.colorHex),
+                          isBold: count > 0, symbolColor: Theme.onSidebar(labelHex: folder.colorHex),
                           trailing: {
-                              if showsCount { Text(count.formatted()) }
+                              if count > 0 { Text(count.formatted()) }
                           }) {
             mail.select(folderID: folder.id)
         }
         .padding(.leading, CGFloat(depth) * 14)
-        .opacity(folder.isSelectable ? 1 : 0.6)
+        .opacity(folder.isSelectable ? 1 : 0.7)
         .disabled(!folder.isSelectable)
         .dropDestination(for: String.self) { ids, _ in
             let conversations = mail.conversations.filter { ids.contains($0.id) }
@@ -188,5 +192,33 @@ struct MailSidebar: View {
             }
             return true
         }
+    }
+}
+
+extension Theme {
+    /// A label's colour for its tag on the dark sidebar panel: its own colour lifted toward white until it reads at 3:1
+    /// or better against the panel at its lightest, under a chosen row's frosting (#4A74BB: the mail backdrop's top in
+    /// its glow, with white at 0.16 over it), and so against the rest of the panel too. Nil for a label without one.
+    static func onSidebar(labelHex: String?) -> Color? {
+        guard var text = labelHex?.trimmingCharacters(in: .whitespaces), text.hasPrefix("#") else { return nil }
+        text.removeFirst()
+        if text.count == 8 { text = String(text.prefix(6)) }
+        guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
+        let own = [16, 8, 0].map { Double((value >> UInt32($0)) & 0xFF) / 255 }
+        let ground = luminance([0x4A, 0x74, 0xBB].map { Double($0) / 255 })
+        var color = own
+        var lift = 0.0
+        // Lighter than the ground, and 3:1 from it.
+        while lift < 1, luminance(color) < 3 * (ground + 0.05) - 0.05 {
+            lift += 0.02
+            color = own.map { $0 + (1 - $0) * lift }
+        }
+        return Color(.sRGB, red: color[0], green: color[1], blue: color[2])
+    }
+
+    /// How light a colour is, as contrast is measured.
+    private static func luminance(_ rgb: [Double]) -> Double {
+        let linear = rgb.map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     }
 }

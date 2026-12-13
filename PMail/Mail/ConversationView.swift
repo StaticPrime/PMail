@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// An open conversation: the toolbar, the subject, then each message, newest first (older ones folded to a line), with
-/// Reply, Reply all and Forward under the newest.
+/// Reply (the thing to do next), Reply all and Forward under the newest.
 struct ConversationView: View {
     let app: AppModel
     let session: AccountSession
@@ -14,11 +14,12 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 IconButton(symbol: "arrow.left", help: "Back to \(mail.listTitle)") { mail.closeConversation() }
-                    .padding(.leading, 8)
+                    .padding(.leading, 12)
                     .padding(.trailing, 8)
                 if let queued = mail.openQueuedItem {
-                    OutlinePillButton(title: "Send Now", symbol: "paperplane") { mail.sendQueuedNow(queued) }
-                    OutlinePillButton(title: queued.isScheduled ? "Cancel Send" : "Edit", symbol: "pencil") { mail.editQueued(queued) }
+                    PawButton("Send Now", look: .blue, compact: true) { mail.sendQueuedNow(queued) }
+                        .padding(.trailing, 4)
+                    OutlinePillButton(title: queued.isScheduled ? "Cancel Send" : "Edit", symbol: "pencil", height: 34) { mail.editQueued(queued) }
                         .help(queued.isScheduled ? "Stop the scheduled send and open the message to edit" : "Take it out of the Outbox to edit")
                     IconButton(symbol: "trash", help: "Delete") { mail.deleteQueued(queued) }
                     if let sendAt = queued.sendAt {
@@ -28,25 +29,22 @@ struct ConversationView: View {
                         Text("Not sent yet: \(error)").font(.pm(12.5)).foregroundStyle(Theme.danger).lineLimit(1).padding(.leading, 8)
                     }
                 } else if let wake = mail.openSnoozeTime, let conversation = mail.openConversation {
-                    OutlinePillButton(title: "Unsnooze", symbol: "tray.and.arrow.down") { mail.unsnooze(conversation) }
+                    OutlinePillButton(title: "Unsnooze", symbol: "tray.and.arrow.down", height: 34) { mail.unsnooze(conversation) }
                     Text("Snoozed until \(AppClock.formatting.laterDate(wake))").font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
                         .padding(.leading, 8)
                 } else if let conversation = mail.openConversation {
                     ConversationActions(app: app, mail: mail, targets: [conversation])
                 }
                 Spacer()
-                if !mail.positionText.isEmpty {
-                    Text(mail.positionText).font(.pm(12)).foregroundStyle(Theme.textSecondary).padding(.trailing, 4)
-                }
-                IconButton(symbol: "chevron.left", help: "Newer", isDisabled: mail.neighbor(-1) == nil) {
+                IconButton(symbol: "chevron.left", help: help("Newer"), isDisabled: mail.neighbor(-1) == nil) {
                     if let newer = mail.neighbor(-1) { mail.open(newer) }
                 }
-                IconButton(symbol: "chevron.right", help: "Older", isDisabled: mail.neighbor(1) == nil) {
+                IconButton(symbol: "chevron.right", help: help("Older"), isDisabled: mail.neighbor(1) == nil) {
                     if let older = mail.neighbor(1) { mail.open(older) }
                 }
-                .padding(.trailing, 8)
+                .padding(.trailing, 12)
             }
-            .frame(height: 48)
+            .frame(height: 52)
             Divider().overlay(Theme.divider)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -66,7 +64,7 @@ struct ConversationView: View {
                                 CollapsedMessage(mail: mail, message: message)
                             }
                             if message.id == newest?.id { replyButtons(to: message) }
-                            Divider().overlay(Theme.divider).padding(.leading, 72)
+                            Divider().overlay(Theme.divider).padding(.leading, 80).padding(.trailing, 28)
                         }
                     }
                 }
@@ -75,26 +73,34 @@ struct ConversationView: View {
         }
     }
 
-    /// Reply, Reply all (when there's anyone else to reply to) and Forward, under the newest message.
+    /// An arrow's help, with where the conversation is in the list.
+    private func help(_ title: String) -> String {
+        mail.positionText.isEmpty ? title : "\(title) (\(mail.positionText))"
+    }
+
+    /// Reply as a paw button, then Reply all (when there's anyone else to reply to) and Forward, under the newest
+    /// message.
     private func replyButtons(to message: MailMessage) -> some View {
-        HStack(spacing: 12) {
-            OutlinePillButton(title: "Reply", symbol: "arrowshape.turn.up.left") { app.reply(to: message, kind: .reply, in: session) }
+        HStack(spacing: 10) {
+            PawButton("Reply", look: .blue, compact: true) { app.reply(to: message, kind: .reply, in: session) }
             if message.summary.to.count + message.summary.cc.count > 1 {
-                OutlinePillButton(title: "Reply all", symbol: "arrowshape.turn.up.left.2") {
+                OutlinePillButton(title: "Reply all", symbol: "arrowshape.turn.up.left.2", height: 34) {
                     app.reply(to: message, kind: .replyAll, in: session)
                 }
             }
-            OutlinePillButton(title: "Forward", symbol: "arrowshape.turn.up.right") { app.reply(to: message, kind: .forward, in: session) }
+            OutlinePillButton(title: "Forward", symbol: "arrowshape.turn.up.right", height: 34) {
+                app.reply(to: message, kind: .forward, in: session)
+            }
         }
-        .padding(.leading, 72)
-        .padding(.top, 4)
-        .padding(.bottom, 24)
+        .padding(.leading, 80)
+        .padding(.top, 6)
+        .padding(.bottom, 28)
     }
 
     private var subjectRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(mail.openConversation?.subject.isEmpty == false ? mail.openConversation!.subject : "(no subject)")
-                .font(.pm(22))
+                .font(.pm(22, .semibold))
                 .foregroundStyle(Theme.textPrimary)
                 .textSelection(.enabled)
             ForEach(chips, id: \.id) { folder in
@@ -105,10 +111,10 @@ struct ConversationView: View {
             }
             Spacer()
         }
-        .padding(.leading, 72)
-        .padding(.trailing, 24)
-        .padding(.top, 20)
-        .padding(.bottom, 14)
+        .padding(.leading, 80)
+        .padding(.trailing, 28)
+        .padding(.top, 24)
+        .padding(.bottom, 16)
     }
 
     /// The folders and labels the conversation is in.
@@ -147,8 +153,8 @@ private struct CollapsedMessage: View {
             Spacer()
             Text(mail.formatting.listDate(message.summary.date)).font(.pm(12)).foregroundStyle(Theme.textSecondary)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 24)
+        .padding(.leading, 24)
+        .padding(.trailing, 28)
         .frame(height: 64)
         .background(hovering ? Theme.hover.opacity(0.5) : .clear)
         .contentShape(Rectangle())
@@ -181,12 +187,12 @@ private struct ExpandedMessage: View {
             Avatar(name: sender.name ?? "", email: sender.email, size: 40)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(sender.displayName).font(.pm(14, .bold)).foregroundStyle(Theme.textPrimary).textSelection(.enabled)
+                    Text(sender.displayName).font(.pm(14.5, .semibold)).foregroundStyle(Theme.textPrimary).textSelection(.enabled)
                     if sender.name != nil {
-                        Text("<\(sender.email)>").font(.pm(12)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
+                        Text("<\(sender.email)>").font(.pm(12.5)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
                     }
                     Spacer(minLength: 8)
-                    Text(mail.formatting.messageDate(summary.date)).font(.pm(12)).foregroundStyle(Theme.textSecondary)
+                    Text(mail.formatting.messageDate(summary.date)).font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
                     // A draft isn't mail yet: it's edited or thrown away, not starred or replied to.
                     if summary.isDraft, mail.openQueuedItem == nil {
                         Text("Draft").font(.pm(12.5, .semibold)).foregroundStyle(Theme.danger)
@@ -240,6 +246,7 @@ private struct ExpandedMessage: View {
                 }
                 if MessageHTML.hasRemoteContent(message), !mail.showsImages(for: message) {
                     HStack(spacing: 8) {
+                        Image(systemName: "photo").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                         Text("Pictures in this message are hidden.").font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
                         Button("Show pictures") { mail.imagesShownFor.insert(message.id) }.buttonStyle(.link).font(.pm(12.5))
                         if let email = summary.from?.email.lowercased() {
@@ -248,10 +255,10 @@ private struct ExpandedMessage: View {
                                 .buttonStyle(.link).font(.pm(12.5))
                         }
                     }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 12)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.chip.opacity(0.5)))
-                    .padding(.top, 8)
+                    .padding(.vertical, 9)
+                    .padding(.horizontal, 14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.chip.opacity(0.5)))
+                    .padding(.top, 10)
                 }
                 let onCard = colorScheme == .dark && !(message.htmlBody?.isEmpty ?? true)
                 MessageBodyView(message: message, loadsRemoteImages: mail.showsImages(for: message), cache: mail.remoteContentCache, height: $bodyHeight,
@@ -260,9 +267,9 @@ private struct ExpandedMessage: View {
                 }
                 .linkCursor(isOverLink)
                 .frame(height: bodyHeight)
-                .padding(onCard ? 14 : 0)
-                .background(RoundedRectangle(cornerRadius: 10).fill(onCard ? Color.white : .clear))
-                .padding(.top, 14)
+                .padding(onCard ? 16 : 0)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(onCard ? Color.white : .clear))
+                .padding(.top, 16)
                 if let file = message.attachments.first(where: { Invitation.isCalendarFile(mimeType: $0.mimeType, filename: $0.filename) }) {
                     InvitationCard(app: app, mail: mail, message: message, file: file)
                         .padding(.top, 16)
@@ -273,9 +280,9 @@ private struct ExpandedMessage: View {
                 }
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 24)
-        .padding(.vertical, 16)
+        .padding(.leading, 24)
+        .padding(.trailing, 28)
+        .padding(.vertical, 18)
     }
 
     private var recipientsLine: String {
@@ -356,9 +363,8 @@ private struct MessageDetails: View {
     }
 }
 
-/// A message's files as cards: click one to save it to Downloads; right-click for more.
-/// A calendar invitation in a message: the event, who sent it and Going? Yes, No or Maybe (the answer goes to the
-/// organizer), or that it was cancelled, or a guest's answer.
+/// A calendar invitation in a message, on a card under its calendar tile: the event, who sent it and Going? Yes, No or
+/// Maybe (the answer goes to the organizer), or that it was cancelled, or a guest's answer.
 private struct InvitationCard: View {
     static let spamNote = "This email is spam, so PMail leaves your calendar as it is."
 
@@ -396,17 +402,16 @@ private struct InvitationCard: View {
 
     private func card(_ invitation: Invitation, _ calendar: CalendarViewModel) -> some View {
         let event = invitation.event
-        return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: invitation.method == .cancel ? "calendar.badge.minus" : "calendar")
-                .font(.system(size: 20)).foregroundStyle(invitation.method == .cancel ? Theme.danger : Theme.accent)
-                .frame(width: 28)
+        return HStack(alignment: .top, spacing: 14) {
+            IconTile(symbol: invitation.method == .cancel ? "calendar.badge.minus" : "calendar",
+                     palette: invitation.method == .cancel ? .coral : .blue, size: 40)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: event.shownTitle).font(.pm(14, .semibold)).foregroundStyle(Theme.textPrimary)
+                Text(verbatim: event.shownTitle).font(.pm(15, .semibold)).foregroundStyle(Theme.textPrimary)
                     .strikethrough(invitation.method == .cancel)
                 Text(calendar.formatting.eventTime(start: event.start, end: event.end, isAllDay: event.isAllDay, includeDate: true))
-                    .font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
+                    .font(.pm(13)).foregroundStyle(Theme.textSecondary)
                 if let location = event.location, !location.isEmpty {
-                    Text(location).font(.pm(12.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    Text(location).font(.pm(13)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                 }
                 // An older email: the calendar has the time it changed to.
                 if let now = calendar.changedTime(of: invitation) {
@@ -414,13 +419,14 @@ private struct InvitationCard: View {
                           systemImage: "arrow.triangle.2.circlepath")
                         .font(.pm(12)).foregroundStyle(Theme.textSecondary)
                 }
-                status(invitation, calendar).padding(.top, 4)
+                status(invitation, calendar).padding(.top, 6)
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surfaceRaised))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.divider))
+        .padding(16)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surfaceRaised))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.divider))
     }
 
     @ViewBuilder
@@ -438,13 +444,13 @@ private struct InvitationCard: View {
             Text(Self.spamNote).font(.pm(12)).foregroundStyle(Theme.textSecondary)
         case .request where !(invitation.organizer?.isSameMailbox(as: mail.account.email) ?? false):
             let current = calendar.currentAnswer(to: invitation)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("\(organizer) invited you. Your answer goes to them.").font(.pm(12)).foregroundStyle(Theme.textSecondary)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("\(organizer) invited you.").font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
                 HStack(spacing: 8) {
-                    Text("Going?").font(.pm(13, .medium)).foregroundStyle(Theme.textPrimary)
-                    answerButton("Yes", .accepted, current: current, invitation: invitation, calendar: calendar)
-                    answerButton("No", .declined, current: current, invitation: invitation, calendar: calendar)
-                    answerButton("Maybe", .tentative, current: current, invitation: invitation, calendar: calendar)
+                    Text("Going?").font(.pm(13, .semibold)).foregroundStyle(Theme.textPrimary).padding(.trailing, 2)
+                    ForEach([AttendeeResponse.accepted, .declined, .tentative], id: \.self) { response in
+                        answerButton(response, current: current, organizer: organizer, invitation: invitation, calendar: calendar)
+                    }
                 }
             }
         case .cancel:
@@ -465,20 +471,32 @@ private struct InvitationCard: View {
         }
     }
 
-    private func answerButton(_ title: String, _ response: AttendeeResponse, current: AttendeeResponse?, invitation: Invitation,
+    /// Yes, No or Maybe: the answer given is filled, green for Yes, red for No and blue for Maybe, with a tick; the
+    /// others are outlined.
+    @ViewBuilder
+    private func answerButton(_ response: AttendeeResponse, current: AttendeeResponse?, organizer: String, invitation: Invitation,
                               calendar: CalendarViewModel) -> some View {
-        Button(title) { calendar.answer(invitation, with: response) }
-            .buttonStyle(.plain)
-            .font(.pm(12.5, .medium))
-            .foregroundStyle(current == response ? Theme.onSelection : Theme.textSecondary)
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .background(Capsule().fill(current == response ? Theme.selection : .clear))
-            .overlay(Capsule().strokeBorder(current == response ? .clear : Theme.textTertiary.opacity(0.5)))
-            .accessibilityAddTraits(current == response ? .isSelected : [])
+        let title = switch response {
+        case .accepted: "Yes"
+        case .declined: "No"
+        default: "Maybe"
+        }
+        let answer = { calendar.answer(invitation, with: response) }
+        Group {
+            if current == response {
+                Button(title, action: answer)
+                    .buttonStyle(PawButtonStyle(symbol: "checkmark", look: response == .accepted ? .green : response == .declined ? .red : .blue,
+                                                compact: true))
+                    .accessibilityAddTraits(.isSelected)
+            } else {
+                OutlinePillButton(title: title, height: 34, action: answer)
+            }
+        }
+        .help("Your answer goes to \(organizer)")
     }
 }
 
+/// A message's files as cards: click one to save it to Downloads; right-click for more.
 private struct AttachmentStrip: View {
     let app: AppModel
     let mail: MailViewModel
@@ -487,11 +505,8 @@ private struct AttachmentStrip: View {
     @State private var fetched: [String: Data] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 16) {
             Divider().overlay(Theme.divider)
-            Text(message.attachments.count == 1 ? "One attachment" : "\(message.attachments.count) attachments")
-                .font(.pm(13, .medium))
-                .foregroundStyle(Theme.textPrimary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 200), spacing: 12, alignment: .leading)], alignment: .leading, spacing: 12) {
                 ForEach(message.attachments) { attachment in
                     let isCalendarFile = Invitation.isCalendarFile(mimeType: attachment.mimeType, filename: attachment.filename)
@@ -623,7 +638,7 @@ private struct AttachmentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
-                Rectangle().fill(Theme.chip.opacity(0.6))
+                Rectangle().fill(Theme.chip.opacity(0.5))
                 if let flag {
                     if let system = flag.system {
                         SystemBadge(system: system, size: 40)
@@ -642,9 +657,9 @@ private struct AttachmentCard: View {
             .clipped()
             HStack(spacing: 8) {
                 Image(systemName: flag == nil ? "doc" : "exclamationmark.triangle.fill").font(.system(size: 12))
-                    .foregroundStyle(Theme.danger)
+                    .foregroundStyle(flag == nil ? Theme.icon : Theme.danger)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(attachment.filename.isEmpty ? "Attachment" : attachment.filename).font(.pm(12, .medium)).lineLimit(1)
+                    Text(attachment.filename.isEmpty ? "Attachment" : attachment.filename).font(.pm(12.5, .medium)).lineLimit(1)
                     if let flag {
                         Text(flag.label).font(.pm(11, .semibold)).foregroundStyle(Theme.danger).lineLimit(1)
                     } else {
@@ -656,13 +671,14 @@ private struct AttachmentCard: View {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 12)).foregroundStyle(Theme.icon)
                 }
             }
-            .padding(8)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
         }
         .frame(width: 190)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceRaised))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(flag == nil ? Theme.divider : Theme.danger))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .shadow(color: .black.opacity(hovering ? 0.12 : 0), radius: 3, y: 1)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surfaceRaised))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(flag == nil ? Theme.divider : Theme.danger))
+        .shadow(color: .black.opacity(hovering ? 0.12 : 0), radius: 4, y: 2)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { if let showInCalendar { showInCalendar() } else { save(true) } }
         .onTapGesture { if let showInCalendar { showInCalendar() } else { save(false) } }
@@ -703,8 +719,9 @@ private struct JunkBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: mark == .junk ? "xmark.bin" : "hand.raised").foregroundStyle(mark == .junk ? Theme.junk : Theme.textSecondary)
+                .padding(.trailing, 2)
             Text(mark == .junk ? "PMail thinks this message is junk." : "This message is from a sender you blocked.")
-                .font(.pm(12.5)).foregroundStyle(Theme.textPrimary)
+                .font(.pm(12.5, .medium)).foregroundStyle(Theme.textPrimary)
             Button(mark == .junk ? "Not Junk" : "Unblock") {
                 if mark == .junk { mail.notJunk(message) } else { mail.unblockSender(of: message) }
             }
@@ -715,8 +732,9 @@ private struct JunkBanner: View {
                     .buttonStyle(.link).font(.pm(12.5))
             }
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
-        .background(RoundedRectangle(cornerRadius: 8).fill((mark == .junk ? Theme.junk : Theme.chip).opacity(mark == .junk ? 0.12 : 0.5)))
+        .padding(.vertical, 9)
+        .padding(.horizontal, 14)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill((mark == .junk ? Theme.junk : Theme.chip).opacity(mark == .junk ? 0.12 : 0.5)))
     }
 }
