@@ -1,7 +1,7 @@
 import PMailKit
 import SwiftUI
 
-/// Makes or changes a label: its name and its color.
+/// Makes or changes a label: its name and its color, with Create or Save as a paw button.
 struct LabelEditorView: View {
     let mail: MailViewModel
     let editing: MailViewModel.LabelEditing
@@ -24,29 +24,28 @@ struct LabelEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(editing.label == nil ? "New label" : "Edit label").font(.pm(18, .medium))
+            Text(editing.label == nil ? "New label" : "Edit label")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .accessibilityAddTraits(.isHeader)
             TextField("Label name", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
-            Text("Color").font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
+            Text("Color").font(.pm(12.5, .medium)).foregroundStyle(Theme.textSecondary).padding(.top, 2)
             HStack(spacing: 8) {
                 swatch(nil)
                 ForEach(Self.palette, id: \.self) { swatch($0) }
             }
-            if !editing.applyTo.isEmpty {
-                Text(editing.applyTo.count == 1 ? "It goes on the conversation you chose." : "It goes on the \(editing.applyTo.count) conversations you chose.")
-                    .font(.pm(12)).foregroundStyle(Theme.textSecondary)
-            }
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(editing.label == nil ? "Create" : "Save") { save() }
+                PawButton(editing.label == nil ? "Create" : "Save", look: .blue, compact: true) { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }
+            .padding(.top, 6)
         }
         .padding(24)
-        .frame(width: 400)
+        .frame(width: 420)
         .background(Theme.surface)
     }
 
@@ -60,10 +59,13 @@ struct LabelEditorView: View {
                     Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(hex == nil ? Theme.textPrimary : .white)
                 }
             }
-            .frame(width: 20, height: 20)
+            .frame(width: 22, height: 22)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help(hex == nil ? "No color" : hex!)
+        .accessibilityLabel(hex == nil ? "No color" : hex!)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func save() {

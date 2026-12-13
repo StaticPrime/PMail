@@ -36,6 +36,7 @@ struct MessageList: View {
                             MessageRow(app: app, mail: mail, conversation: conversation)
                         }
                     }
+                    .padding(.vertical, 6)
                 }
                 .overlay(alignment: .top) {
                     if mail.isLoadingList { ProgressView().controlSize(.small).padding(.top, 14) }
@@ -51,30 +52,21 @@ private struct DownloadStatus: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            Text("Downloading mail…").font(.pm(12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
             if let fraction = progress.fraction {
                 ProgressView(value: fraction).progressViewStyle(.linear).frame(width: 120)
             } else {
                 ProgressView().controlSize(.mini)
             }
-            Text(text).font(.pm(12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
             Spacer()
         }
-        .padding(.horizontal, 14)
-        .frame(height: 26)
-        .help("PMail keeps your mail on this Mac and shows what it has downloaded so far. The rest comes in the background.")
-    }
-
-    private var text: String {
-        let number = NumberFormatter()
-        number.numberStyle = .decimal
-        let downloaded = number.string(from: NSNumber(value: progress.downloaded)) ?? "\(progress.downloaded)"
-        guard let total = progress.total, total > 0 else { return "Downloading mail: \(downloaded) messages so far" }
-        let all = number.string(from: NSNumber(value: max(total, progress.downloaded))) ?? "\(total)"
-        return "Downloading mail: \(downloaded) of \(all) messages"
+        .padding(.horizontal, 20)
+        .frame(height: 28)
     }
 }
 
-/// Select-all, refresh and more on the left; actions for ticked rows; the page and its arrows on the right.
+/// Select-all, refresh and more on the left; actions for ticked rows; the arrows to the next and last pages on the
+/// right, which say where the page is in their help.
 private struct ListToolbar: View {
     let app: AppModel
     let mail: MailViewModel
@@ -105,7 +97,7 @@ private struct ListToolbar: View {
                 .frame(width: 18)
                 .help("Select")
             }
-            .padding(.leading, 8)
+            .padding(.leading, 12)
             if mail.checkedIDs.isEmpty {
                 IconButton(symbol: "arrow.clockwise", help: "Refresh") { mail.refresh() }
                 if !mail.showsDrafts {
@@ -127,14 +119,16 @@ private struct ListToolbar: View {
                 ConversationActions(app: app, mail: mail, targets: mail.checkedConversations)
             }
             Spacer()
-            if !mail.rangeText.isEmpty {
-                Text(mail.rangeText).font(.pm(12)).foregroundStyle(Theme.textSecondary).padding(.trailing, 4)
-            }
-            IconButton(symbol: "chevron.left", help: "Newer", isDisabled: !mail.canGoBack) { mail.previousPage() }
-            IconButton(symbol: "chevron.right", help: "Older", isDisabled: !mail.canGoForward) { mail.nextPage() }
-                .padding(.trailing, 8)
+            IconButton(symbol: "chevron.left", help: help("Newer"), isDisabled: !mail.canGoBack) { mail.previousPage() }
+            IconButton(symbol: "chevron.right", help: help("Older"), isDisabled: !mail.canGoForward) { mail.nextPage() }
+                .padding(.trailing, 12)
         }
-        .frame(height: 48)
+        .frame(height: 52)
+    }
+
+    /// An arrow's help, with which conversations the page shows.
+    private func help(_ title: String) -> String {
+        mail.rangeText.isEmpty ? title : "\(title) (showing \(mail.rangeText))"
     }
 }
 
@@ -247,14 +241,14 @@ struct ConversationActions: View {
     }
 }
 
-/// Primary, Promotions, Social… (or Focused and Other) across the top of the inbox.
+/// Primary, Promotions, Social… (or Focused and Other) across the top of the inbox, as pills.
 private struct InboxTabs: View {
     let mail: MailViewModel
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 6) {
             ForEach(mail.inboxTabs) { tab in
-                InboxTabButton(tab: tab, isSelected: mail.selectedTabID == tab.id, unread: mail.tabUnreadCounts[tab.id]) {
+                InboxTabButton(tab: tab, isSelected: mail.selectedTabID == tab.id) {
                     mail.select(tabID: tab.id)
                 }
                     // A conversation dropped on a category tab goes there, its sender with it.
@@ -268,48 +262,29 @@ private struct InboxTabs: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 52)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
     }
 }
 
+/// One inbox tab: the chosen one on a pill of PMail's blue (its words read at 4.7:1 or better on it, light or dark).
 private struct InboxTabButton: View {
     let tab: InboxTab
     let isSelected: Bool
-    /// Unread messages under the tab, shown so nothing seems missing; nil when the account can't say.
-    var unread: Int?
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: tab.symbol).font(.system(size: 16))
-                Text(tab.name).font(.pm(13.5, isSelected ? .semibold : .medium))
-                if let unread, unread > 0 {
-                    Text(unread > 999 ? "999+" : "\(unread)")
-                        .font(.pm(11, .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? Color.white : Theme.textPrimary)
-                        .padding(.horizontal, 7)
-                        .frame(height: 18)
-                        .background(Capsule().fill(isSelected ? Theme.accent : Theme.hover))
-                        .help("\(unread) unread")
-                }
-                Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Image(systemName: tab.symbol).font(.system(size: 13, weight: .medium))
+                Text(tab.name).font(.pm(13, isSelected ? .semibold : .medium))
             }
             .foregroundStyle(isSelected ? Theme.accent : Theme.textSecondary)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: 240, maxHeight: .infinity)
-            .background(hovering ? Theme.hover : .clear)
-            .overlay(alignment: .bottom) {
-                if isSelected {
-                    UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 3)
-                        .fill(Theme.accent)
-                        .frame(height: 3)
-                        .padding(.horizontal, 8)
-                }
-            }
-            .contentShape(Rectangle())
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(Capsule().fill(isSelected ? Theme.accent.opacity(0.14) : hovering ? Theme.hover : .clear))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -317,7 +292,8 @@ private struct InboxTabButton: View {
     }
 }
 
-/// One conversation: tick, star, who, subject and the start of the text, and when. Hovering shows quick actions.
+/// One conversation: tick, star, who, subject and the start of the text, and when. Unread ones are in heavier, darker
+/// type; read ones quieter. Hovering shows quick actions, on a soft highlight.
 struct MessageRow: View {
     let app: AppModel
     let mail: MailViewModel
@@ -327,10 +303,11 @@ struct MessageRow: View {
     var body: some View {
         let checked = mail.checkedIDs.contains(conversation.id)
         let unread = conversation.isUnread
-        let weight: Font.Weight = unread ? .bold : .regular
+        let weight: Font.Weight = unread ? .semibold : .regular
+        let ink = unread ? Theme.textPrimary : Theme.textSecondary
         HStack(spacing: 0) {
             CheckBox(isOn: checked, help: checked ? "Deselect" : "Select") { mail.toggleChecked(conversation.id) }
-                .padding(.leading, 8)
+                .padding(.leading, 12)
             if mail.capabilities.canStar, !mail.showsDrafts, !mail.showsTrash {
                 Button {
                     mail.perform(conversation.isStarred ? .unstar : .star, on: [conversation])
@@ -346,26 +323,31 @@ struct MessageRow: View {
                 .accessibilityLabel(conversation.isStarred ? "Remove star" : "Add star")
             }
             if mail.capabilities.canMarkImportant {
-                Image(systemName: conversation.isImportant ? "chevron.right.2" : "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(conversation.isImportant ? Theme.important : Theme.textTertiary.opacity(0.35))
-                    .frame(width: 22)
-                    .help(conversation.isImportant ? "Important" : "Not important")
+                // Marked only when it's important.
+                ZStack {
+                    if conversation.isImportant {
+                        Image(systemName: "chevron.right.2")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.important)
+                            .help("Important")
+                    }
+                }
+                .frame(width: 22)
             }
             HStack(spacing: 4) {
                 Text(senders)
-                    .font(.pm(13.5, weight))
+                    .font(.pm(14, weight))
                     .lineLimit(1)
                 if conversation.messageCount > 1 {
-                    Text("\(conversation.messageCount)").font(.pm(11.5)).foregroundStyle(Theme.textTertiary)
+                    Text("\(conversation.messageCount)").font(.pm(12)).foregroundStyle(checked ? Theme.textSecondary : Theme.textTertiary)
                 }
                 if conversation.hasDraft {
-                    Text("Draft").font(.pm(13.5)).foregroundStyle(Theme.danger)
+                    Text("Draft").font(.pm(14)).foregroundStyle(Theme.danger)
                 }
             }
-            .foregroundStyle(Theme.textPrimary)
-            .frame(width: 190, alignment: .leading)
-            .padding(.leading, 8)
+            .foregroundStyle(ink)
+            .frame(width: 200, alignment: .leading)
+            .padding(.leading, 10)
             HStack(spacing: 0) {
                 if let mark = mail.junkMark(for: conversation) {
                     Chip(text: mark == .junk ? "Junk" : "Blocked", color: mark == .junk ? Theme.junk : Theme.textTertiary)
@@ -378,14 +360,15 @@ struct MessageRow: View {
                     }
                 }
                 Text(conversation.subject.isEmpty ? "(no subject)" : conversation.subject)
-                    .font(.pm(13.5, weight))
-                    .foregroundStyle(Theme.textPrimary)
+                    .font(.pm(14, weight))
+                    .foregroundStyle(ink)
                     .lineLimit(1)
                     .layoutPriority(1)
                 if !conversation.snippet.isEmpty {
+                    // A step darker on a ticked row, to read at 4.5:1 or better on its blue.
                     Text(" – " + conversation.snippet)
-                        .font(.pm(13.5))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(.pm(14))
+                        .foregroundStyle(checked ? Theme.textSecondary : Theme.textTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -402,19 +385,25 @@ struct MessageRow: View {
                     HoverActions(mail: mail, conversation: conversation)
                 } else {
                     Text(mail.rowDate(for: conversation))
-                        .font(.pm(12.5, unread ? .bold : .regular))
+                        .font(.pm(12.5, unread ? .semibold : .regular))
                         .foregroundStyle(unread ? Theme.textPrimary : Theme.textSecondary)
                         .monospacedDigit()
                 }
             }
             .frame(width: 150, alignment: .trailing)
-            .padding(.trailing, 16)
+            .padding(.trailing, 20)
         }
-        .frame(height: 40)
-        .background(checked ? Theme.rowChecked : (unread ? Theme.surface : Theme.rowRead))
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider.opacity(0.6)).frame(height: 0.5) }
-        .shadow(color: .black.opacity(hovering ? 0.16 : 0), radius: hovering ? 2 : 0, y: hovering ? 1 : 0)
-        .zIndex(hovering ? 1 : 0)
+        .frame(height: 48)
+        .background {
+            // Ticked or under the pointer: a rounded highlight inside the panel's edges, clear of the lines between rows.
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(checked ? Theme.rowChecked : hovering ? Theme.hover : .clear)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 1)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.divider.opacity(0.6)).frame(height: 0.5).padding(.horizontal, 20)
+        }
         .contentShape(Rectangle())
         .onTapGesture { mail.open(conversation) }
         .onHover { hovering = $0 }
@@ -558,30 +547,37 @@ private struct RowMenu: View {
     }
 }
 
-/// What an empty list says.
+/// What an empty list says, under the folder's icon on a tile.
 private struct EmptyListState: View {
     let mail: MailViewModel
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             Spacer()
-            Image(systemName: mail.activeSearch != nil ? "magnifyingglass" : "tray")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(Theme.textTertiary)
-            Text(message).font(.pm(14)).foregroundStyle(Theme.textSecondary)
+            IconTile(symbol: symbol, palette: .blue, size: 56)
+            Text(message)
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
             Spacer()
         }
         .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+    }
+
+    private var symbol: String {
+        if mail.activeSearch != nil { return "magnifyingglass" }
+        return mail.currentFolder.map(mail.symbol(for:)) ?? "tray.2"
     }
 
     private var message: String {
         if mail.activeSearch != nil { return "No messages matched your search." }
         switch mail.currentFolder?.role {
         case .inbox?: return mail.selectedTabID != nil && mail.inboxTabs.first?.id != mail.selectedTabID ? "Nothing in this tab." : "Your inbox is empty. Nice work!"
-        case .starred?: return "No starred messages. Stars let you give messages a special status to make them easier to find."
+        case .starred?: return "No starred messages."
         case .sent?: return "No sent messages."
         case .drafts?: return "You don’t have any saved drafts."
-        case .snoozed?: return "Nothing snoozed. Snooze a conversation to have it come back to the inbox when you’re ready for it."
+        case .snoozed?: return "Nothing snoozed."
         case .scheduled?: return "No scheduled messages."
         case .outbox?: return "Your Outbox is empty."
         case .spam?: return "Hooray, no spam here!"
@@ -597,12 +593,12 @@ struct ErrorState: View {
     let retry: () -> Void
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "wifi.exclamationmark").font(.system(size: 36, weight: .light)).foregroundStyle(Theme.textTertiary)
-            Text(text).font(.pm(13.5)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+            IconTile(symbol: "wifi.exclamationmark", palette: .coral, size: 56)
+            Text(text).font(.pm(14)).foregroundStyle(Theme.textPrimary).multilineTextAlignment(.center).frame(maxWidth: 460)
                 .textSelection(.enabled)
-            OutlinePillButton(title: "Try Again", symbol: "arrow.clockwise", action: retry)
+            PawButton("Try Again", look: .blue, compact: true, action: retry)
             Spacer()
         }
         .frame(maxWidth: .infinity)
