@@ -22,8 +22,8 @@ struct SignatureEditor: View {
                 onChange(empty ? nil : html, RichTextHTML.plainText(from: text))
             }
             .frame(height: 120)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.divider))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.divider))
             HStack(spacing: 12) {
                 Button("Link…") { controller.insertLink() }
                 if !syncsWithServer { Button("Picture…") { choosePicture() } }
@@ -31,19 +31,17 @@ struct SignatureEditor: View {
                 Spacer()
             }
             .controlSize(.small)
-            Text(note).font(.pm(11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let note {
+                Text(note).font(.pm(11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
-    /// Where this account's signature lives.
-    private var note: String {
-        if syncsWithServer {
-            return "This is the account's signature on Google: changes made here are saved there, and changes made there show up here. Pictures in it come from the web."
-        }
-        if account.kind == .microsoft {
-            return "Microsoft doesn't let other apps read or change Outlook signatures, so this is PMail's own, kept on this Mac."
-        }
-        return "Kept on this Mac, pictures and all."
+    /// Where this account's signature lives, when it isn't simply here.
+    private var note: String? {
+        if syncsWithServer { return "The account’s signature on Google: changes here are saved there too." }
+        if account.kind == .microsoft { return "PMail’s own signature, not Outlook’s." }
+        return nil
     }
 
     private var initialText: NSAttributedString {

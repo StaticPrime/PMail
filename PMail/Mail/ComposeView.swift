@@ -3,7 +3,7 @@ import PMailKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The compose windows, docked side by side along the bottom right of the main window.
+/// The compose windows, side by side along the bottom right of the main window, floating over what's there.
 struct ComposeDock: View {
     let app: AppModel
 
@@ -14,10 +14,12 @@ struct ComposeDock: View {
             }
         }
         .padding(.trailing, 24)
+        .padding(.bottom, 12)
     }
 }
 
-/// One message being written, as a floating window with a header, the fields, the editor and the send bar.
+/// One message being written, as a floating window: a dark header with its subject, then the fields, the editor and
+/// the send bar on a solid surface, in `Theme`'s colours.
 struct ComposeWindow: View {
     let app: AppModel
     @Bindable var model: ComposeModel
@@ -29,142 +31,156 @@ struct ComposeWindow: View {
         VStack(spacing: 0) {
             header
             if !model.isMinimized {
-                VStack(spacing: 0) {
-                    if app.accounts.accounts.count > 1 {
-                        HStack {
-                            Text("From").font(.pm(13)).foregroundStyle(Theme.textSecondary)
-                            Text(model.account.address.formatted).font(.pm(13)).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 36)
-                        Divider().overlay(Theme.divider).padding(.horizontal, 16)
-                    }
-                    RecipientField(label: "To", addresses: $model.to, text: $model.typedTo, contacts: model.session.contacts) {
-                        HStack(spacing: 8) {
-                            if !model.showsCc { Button("Cc") { model.showsCc = true }.buttonStyle(.plain) }
-                            if !model.showsBcc { Button("Bcc") { model.showsBcc = true }.buttonStyle(.plain) }
-                        }
-                        .font(.pm(13))
-                        .foregroundStyle(Theme.textSecondary)
-                    }
-                    if model.showsCc { RecipientField(label: "Cc", addresses: $model.cc, text: $model.typedCc, contacts: model.session.contacts) { EmptyView() } }
-                    if model.showsBcc { RecipientField(label: "Bcc", addresses: $model.bcc, text: $model.typedBcc, contacts: model.session.contacts) { EmptyView() } }
-                    TextField("Subject", text: $model.subject)
-                        .textFieldStyle(.plain)
-                        .font(.pm(13.5))
-                        .focused($subjectFocused)
-                        .padding(.horizontal, 16)
-                        .frame(height: 38)
-                        .background { Color.clear.contentShape(Rectangle()).onTapGesture { subjectFocused = true } }
-                        .textCursor()
-                    Divider().overlay(Theme.divider).padding(.horizontal, 16)
-                    RichTextEditor(model: model, controller: editor)
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
-                    if model.quotedHTML != nil {
-                        HStack {
-                            Button {
-                                model.showsQuote.toggle()
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .frame(width: 30, height: 14)
-                                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.chip))
-                            }
-                            .buttonStyle(.plain)
-                            .help(model.showsQuote ? "Hide the quoted message" : "Show the quoted message")
-                            Spacer()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
-                        if model.showsQuote, let quote = model.quotedText {
-                            ScrollView {
-                                Text(quote).font(.pm(12)).foregroundStyle(Theme.textSecondary).frame(maxWidth: .infinity, alignment: .leading)
-                                    .textSelection(.enabled)
-                            }
-                            .frame(maxHeight: 140)
-                            .padding(.horizontal, 16)
-                        }
-                    }
-                    if !model.attachments.isEmpty {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(Array(model.attachments.enumerated()), id: \.offset) { index, file in
-                                    ComposeFileChip(file: file) { model.removeAttachment(at: index) }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        }
-                        .frame(height: 36)
-                    }
-                    if let error = model.error {
-                        Text(error).font(.pm(12)).foregroundStyle(Theme.danger).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16).padding(.vertical, 4)
-                    }
-                    if model.showsFormatting { FormattingBar(editor: editor).padding(.horizontal, 12) }
-                    sendBar
-                }
-                .frame(height: model.isExpanded ? 680 : 500)
-                // Nearly solid, so what's being written reads over whatever is behind; the header is glass.
-                .background(Theme.surfaceRaised.opacity(0.94))
+                form
+                    .frame(height: model.isExpanded ? 680 : 500)
+                    .background(Theme.surface)
             }
         }
         .frame(width: model.isMinimized ? 280 : (model.isExpanded ? 860 : 560))
-        .overlay(shape.strokeBorder(dropTargeted ? Theme.accent : .clear, lineWidth: 2))
         .clipShape(shape)
-        .glass(in: shape)
-        .background(shape.fill(Theme.surfaceRaised.opacity(0.5)).shadow(color: .black.opacity(0.28), radius: 14, y: 4))
+        .overlay(shape.strokeBorder(dropTargeted ? Theme.accent : .white.opacity(0.12), lineWidth: dropTargeted ? 2 : 1))
+        .shadow(color: .black.opacity(0.3), radius: 18, y: 8)
         .dropDestination(for: URL.self) { urls, _ in
             model.attach(urls.filter(\.isFileURL))
             return true
         } isTargeted: { dropTargeted = $0 }
     }
 
-    private var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 20, style: .continuous)
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
     }
 
+    /// The subject (or what the message is) in white on the sidebar panel's dark ground, and minimize, expand and close
+    /// as quiet white buttons. Clicking it brings a minimized window back.
     private var header: some View {
-        HStack(spacing: 0) {
-            Text(model.title).font(.pm(13.5, .medium)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+        HStack(spacing: 2) {
+            Text(model.title)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.onBackdrop)
+                .lineLimit(1)
             Spacer(minLength: 8)
-            IconButton(symbol: "minus", help: model.isMinimized ? "Restore" : "Minimize", size: 26, iconSize: 11) { model.isMinimized.toggle() }
+            IconButton(symbol: model.isMinimized ? "chevron.up" : "minus", help: model.isMinimized ? "Restore" : "Minimize",
+                       size: 28, iconSize: 11, tint: Theme.onBackdrop) { model.isMinimized.toggle() }
             IconButton(symbol: model.isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                       help: model.isExpanded ? "Make smaller" : "Make bigger", size: 26, iconSize: 11) {
+                       help: model.isExpanded ? "Make smaller" : "Make bigger", size: 28, iconSize: 11, tint: Theme.onBackdrop) {
                 model.isExpanded.toggle()
                 model.isMinimized = false
             }
-            IconButton(symbol: "xmark", help: "Save & close", size: 26, iconSize: 11) { model.closeKeepingDraft() }
+            IconButton(symbol: "xmark", help: "Save & close", size: 28, iconSize: 11, tint: Theme.onBackdrop) { model.closeKeepingDraft() }
         }
         .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .frame(height: 40)
-        .background(Theme.composeHeader.opacity(0.5))
+        .padding(.trailing, 7)
+        .frame(height: 42)
+        .background { ComposeHeaderGround(backdrop: app.module.backdrop) }
+        .onBackdrop()
         .contentShape(Rectangle())
         .onTapGesture { if model.isMinimized { model.isMinimized = false } }
     }
 
+    private var form: some View {
+        VStack(spacing: 0) {
+            if app.accounts.accounts.count > 1 {
+                HStack(spacing: 6) {
+                    Text("From").font(.pm(13)).foregroundStyle(Theme.textSecondary)
+                    Text(model.account.address.formatted).font(.pm(13)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 38)
+                Divider().overlay(Theme.divider).padding(.horizontal, 16)
+            }
+            RecipientField(label: "To", addresses: $model.to, text: $model.typedTo, contacts: model.session.contacts) {
+                HStack(spacing: 2) {
+                    if !model.showsCc { FieldToggle(title: "Cc") { model.showsCc = true } }
+                    if !model.showsBcc { FieldToggle(title: "Bcc") { model.showsBcc = true } }
+                }
+            }
+            if model.showsCc { RecipientField(label: "Cc", addresses: $model.cc, text: $model.typedCc, contacts: model.session.contacts) { EmptyView() } }
+            if model.showsBcc { RecipientField(label: "Bcc", addresses: $model.bcc, text: $model.typedBcc, contacts: model.session.contacts) { EmptyView() } }
+            TextField("Subject", text: $model.subject)
+                .textFieldStyle(.plain)
+                .font(.pm(13.5))
+                .focused($subjectFocused)
+                .padding(.horizontal, 16)
+                .frame(height: 40)
+                .background { Color.clear.contentShape(Rectangle()).onTapGesture { subjectFocused = true } }
+                .textCursor()
+            Divider().overlay(Theme.divider).padding(.horizontal, 16)
+            RichTextEditor(model: model, controller: editor)
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+            if model.quotedHTML != nil {
+                HStack {
+                    let tip = model.showsQuote ? "Hide the quoted message" : "Show the quoted message"
+                    Button {
+                        model.showsQuote.toggle()
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .frame(width: 30, height: 16)
+                            .background(Capsule().fill(Theme.chip))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tip)
+                    .accessibilityLabel(tip)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                if model.showsQuote, let quote = model.quotedText {
+                    ScrollView {
+                        Text(quote).font(.pm(12)).foregroundStyle(Theme.textSecondary).frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: 140)
+                    .padding(.horizontal, 16)
+                }
+            }
+            if !model.attachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(model.attachments.enumerated()), id: \.offset) { index, file in
+                            ComposeFileChip(file: file) { model.removeAttachment(at: index) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .scrollIndicators(.never)
+                .frame(height: 38)
+            }
+            if let error = model.error {
+                Text(error).font(.pm(12)).foregroundStyle(Theme.danger).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 4)
+            }
+            if model.showsFormatting { FormattingBar(editor: editor).padding(.horizontal, 10).padding(.top, 4) }
+            sendBar
+        }
+    }
+
+    /// Send with its schedule menu, then quiet buttons for formatting, files, links, emoji, pictures, the signature and
+    /// more; Discard at the far end.
     private var sendBar: some View {
         HStack(spacing: 2) {
             SplitSendButton(isSending: model.isSending) { model.send() } schedule: { date in model.schedule(at: date) }
-                .padding(.trailing, 8)
-            IconButton(symbol: "textformat", help: model.showsFormatting ? "Hide formatting options" : "Formatting options", size: 34, iconSize: 15,
+                .padding(.trailing, 10)
+            IconButton(symbol: "textformat", help: model.showsFormatting ? "Hide formatting options" : "Formatting options", size: 32, iconSize: 15,
                        tint: model.showsFormatting && !model.isPlainText ? Theme.accent : Theme.icon, isDisabled: model.isPlainText) {
                 model.showsFormatting.toggle()
             }
-            IconButton(symbol: "paperclip", help: "Attach files", size: 34, iconSize: 15) { chooseFiles() }
-            IconButton(symbol: "link", help: "Insert link (⌘K)", size: 34, iconSize: 15) { editor.insertLink() }
-            IconButton(symbol: "face.smiling", help: "Insert emoji", size: 34, iconSize: 15) { editor.showEmoji() }
-            IconButton(symbol: "photo", help: model.isPlainText ? "Attach a picture" : "Insert a picture", size: 34, iconSize: 15) { choosePictures() }
-            IconButton(symbol: "signature", help: "Insert signature", size: 34, iconSize: 15) { insertSignature() }
+            IconButton(symbol: "paperclip", help: "Attach files", size: 32, iconSize: 15) { chooseFiles() }
+            IconButton(symbol: "link", help: "Insert link (⌘K)", size: 32, iconSize: 15) { editor.insertLink() }
+            IconButton(symbol: "face.smiling", help: "Insert emoji", size: 32, iconSize: 15) { editor.showEmoji() }
+            IconButton(symbol: "photo", help: model.isPlainText ? "Attach a picture" : "Insert a picture", size: 32, iconSize: 15) { choosePictures() }
+            IconButton(symbol: "signature", help: "Insert signature", size: 32, iconSize: 15) { insertSignature() }
             MoreComposeOptions(app: app, model: model, editor: editor)
             Spacer()
-            IconButton(symbol: "trash", help: "Discard draft", size: 34, iconSize: 15) { model.discard() }
+            IconButton(symbol: "trash", help: "Discard draft", size: 32, iconSize: 15) { model.discard() }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 56)
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
+        .frame(height: 58)
     }
 
     private func chooseFiles(images: Bool = false) {
@@ -201,6 +217,42 @@ struct ComposeWindow: View {
     }
 }
 
+/// The compose window's header ground: the part's deep gradient a shade darker, as the sidebar panel's is. White words
+/// read on it at 10:1 or better at its lightest end (mail's 10.7:1, the calendar's 11.5:1, contacts' 10.2:1), and
+/// still 8.4:1 or better under a button's hover.
+private struct ComposeHeaderGround: View {
+    let backdrop: Backdrop
+
+    var body: some View {
+        let colors = backdrop.colors
+        ZStack {
+            LinearGradient(colors: [colors.top, colors.bottom], startPoint: .leading, endPoint: UnitPoint(x: 1.6, y: 0))
+            Color.black.opacity(0.2)
+        }
+    }
+}
+
+/// Cc or Bcc beside To: a quiet word that adds its field.
+private struct FieldToggle: View {
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.pm(13))
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, 6)
+                .frame(height: FlowLayout.chipHeight)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Theme.hover : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 /// A file on a message being written. One HealthyPaws flagged says so, and can be marked as safe or removed.
 private struct ComposeFileChip: View {
     let file: OutgoingAttachment
@@ -210,9 +262,9 @@ private struct ComposeFileChip: View {
         let healthyPaws = HealthyPaws.shared
         let problem = healthyPaws.gatesAttachments ? healthyPaws.problem(with: file.data) : nil
         HStack(spacing: 6) {
-            Image(systemName: problem == nil ? "paperclip" : "exclamationmark.triangle.fill").font(.system(size: 11))
-                .foregroundStyle(problem == nil ? Theme.textPrimary : Theme.danger)
-            Text(file.filename).font(.pm(12, .medium)).lineLimit(1)
+            Image(systemName: problem == nil ? "paperclip" : "exclamationmark.triangle.fill").font(.system(size: 11, weight: .medium))
+                .foregroundStyle(problem == nil ? Theme.icon : Theme.danger)
+            Text(file.filename).font(.pm(12, .medium)).foregroundStyle(Theme.textPrimary).lineLimit(1)
             switch problem {
             case let .flagged(flag)?:
                 Text(flag.label).font(.pm(11, .semibold)).foregroundStyle(Theme.danger)
@@ -223,23 +275,31 @@ private struct ComposeFileChip: View {
             default:
                 Text("(\(MailFormatting().fileSize(file.data.count)))").font(.pm(11)).foregroundStyle(Theme.textSecondary)
             }
-            Button { remove() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(file.filename)")
+            Button { remove() } label: {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(file.filename)")
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
         .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.chip.opacity(0.7)))
+        .background(Capsule().fill(Theme.chip.opacity(0.7)))
     }
 }
 
 /// The formatting bar: font, size, bold, italic, underline, text and highlight colors, alignment, lists, indenting,
-/// quoting, strikethrough and clearing formatting.
+/// quoting, strikethrough and clearing formatting, as quiet buttons on a soft tray.
 struct FormattingBar: View {
     let editor: RichTextController
     /// Leaves lists, indenting, quotes and strikethrough out, for a narrow place (a signature).
     var compact = false
     @State private var showsColors = false
+
+    /// Its buttons' size: small enough that the whole bar fits a compose window that isn't made bigger.
+    private let buttonSize: CGFloat = 28
 
     var body: some View {
         HStack(spacing: 0) {
@@ -250,10 +310,10 @@ struct FormattingBar: View {
             } label: {
                 // One run of text, so the menu keeps the arrow after the name.
                 Text("\(editor.currentFontName)  \(Image(systemName: "chevron.down"))")
-                    .font(.pm(13))
+                    .font(.pm(12.5))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                    .frame(width: 112, alignment: .leading)
+                    .frame(width: 100, alignment: .leading)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -271,10 +331,11 @@ struct FormattingBar: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Size")
+            .accessibilityLabel("Size")
             separator
-            IconButton(symbol: "bold", help: "Bold (⌘B)", size: 30, iconSize: 13) { editor.toggleTrait(.boldFontMask) }
-            IconButton(symbol: "italic", help: "Italic (⌘I)", size: 30, iconSize: 13) { editor.toggleTrait(.italicFontMask) }
-            IconButton(symbol: "underline", help: "Underline (⌘U)", size: 30, iconSize: 13) { editor.toggleAttribute(.underlineStyle) }
+            IconButton(symbol: "bold", help: "Bold (⌘B)", size: buttonSize, iconSize: 13) { editor.toggleTrait(.boldFontMask) }
+            IconButton(symbol: "italic", help: "Italic (⌘I)", size: buttonSize, iconSize: 13) { editor.toggleTrait(.italicFontMask) }
+            IconButton(symbol: "underline", help: "Underline (⌘U)", size: buttonSize, iconSize: 13) { editor.toggleAttribute(.underlineStyle) }
             Button { showsColors.toggle() } label: {
                 HStack(spacing: 3) {
                     VStack(spacing: 1) {
@@ -283,11 +344,12 @@ struct FormattingBar: View {
                     }
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.icon)
                 }
-                .frame(width: 34, height: 30)
+                .frame(width: 30, height: buttonSize)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Text and highlight color")
+            .accessibilityLabel("Text and highlight color")
             .popover(isPresented: $showsColors, arrowEdge: .bottom) { ColorPalette(editor: editor) { showsColors = false } }
             separator
             Menu {
@@ -301,14 +363,15 @@ struct FormattingBar: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Align")
+            .accessibilityLabel("Align")
             if !compact {
-                IconButton(symbol: "list.number", help: "Numbered list", size: 30, iconSize: 13) { editor.toggleList(ordered: true) }
-                IconButton(symbol: "list.bullet", help: "Bulleted list", size: 30, iconSize: 13) { editor.toggleList(ordered: false) }
-                IconButton(symbol: "decrease.indent", help: "Indent less", size: 30, iconSize: 13) { editor.indent(by: -1) }
-                IconButton(symbol: "increase.indent", help: "Indent more", size: 30, iconSize: 13) { editor.indent(by: 1) }
-                IconButton(symbol: "text.quote", help: "Quote", size: 30, iconSize: 13) { editor.toggleQuote() }
+                IconButton(symbol: "list.number", help: "Numbered list", size: buttonSize, iconSize: 13) { editor.toggleList(ordered: true) }
+                IconButton(symbol: "list.bullet", help: "Bulleted list", size: buttonSize, iconSize: 13) { editor.toggleList(ordered: false) }
+                IconButton(symbol: "decrease.indent", help: "Indent less", size: buttonSize, iconSize: 13) { editor.indent(by: -1) }
+                IconButton(symbol: "increase.indent", help: "Indent more", size: buttonSize, iconSize: 13) { editor.indent(by: 1) }
+                IconButton(symbol: "text.quote", help: "Quote", size: buttonSize, iconSize: 13) { editor.toggleQuote() }
                 separator
-                IconButton(symbol: "strikethrough", help: "Strikethrough", size: 30, iconSize: 13) { editor.toggleAttribute(.strikethroughStyle) }
+                IconButton(symbol: "strikethrough", help: "Strikethrough", size: buttonSize, iconSize: 13) { editor.toggleAttribute(.strikethroughStyle) }
             }
             Menu {
                 Button { editor.clearFormatting() } label: { Label("Remove formatting", systemImage: "textformat.alt") }
@@ -317,17 +380,18 @@ struct FormattingBar: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(width: 26)
+            .frame(width: 22)
             .help("More formatting")
+            .accessibilityLabel("More formatting")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 6)
         .frame(height: 38)
-        .background(Capsule().fill(Theme.composeHeader))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.composeHeader))
     }
 
     private var separator: some View {
-        Divider().frame(height: 18).padding(.horizontal, 5)
+        Divider().frame(height: 18).padding(.horizontal, 4)
     }
 }
 
@@ -424,8 +488,9 @@ private struct MoreComposeOptions: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .frame(width: 34, height: 34)
+        .frame(width: 32, height: 32)
         .help("More options")
+        .accessibilityLabel("More options")
     }
 
     /// Plain text drops the formatting, after asking when there's some to lose.
@@ -544,17 +609,19 @@ struct RecipientField<Accessory: View>: View {
                             }
                             Spacer()
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 10)
                         .frame(height: 44)
-                        .background(index == highlighted ? Theme.hover : .clear)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(index == highlighted ? Theme.hover : .clear))
                         .contentShape(Rectangle())
                         .onTapGesture { commit(address) }
                     }
                 }
+                .padding(4)
                 .frame(width: 360)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceRaised))
-                .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
-                .offset(x: 50, y: 38)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surfaceRaised))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.divider.opacity(0.8), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+                .offset(x: 46, y: 36)
                 .zIndex(10)
             }
         }
@@ -574,22 +641,28 @@ struct RecipientField<Accessory: View>: View {
     }
 }
 
+/// An address in a recipient field: the person's avatar and name on a soft capsule, with ✕ to take it out. The name
+/// reads on it at 9:1 or better, light or dark.
 private struct RecipientChip: View {
     let address: MailAddress
     let remove: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             Avatar(name: address.name ?? "", email: address.email, size: 20)
-            Text(address.name ?? address.email).font(.pm(12.5)).foregroundStyle(Theme.textPrimary).lineLimit(1)
-            Button(action: remove) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.textSecondary) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(address.displayName)")
+            Text(address.name ?? address.email).font(.pm(12.5, .medium)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(address.displayName)")
         }
         .padding(.leading, 2)
-        .padding(.trailing, 8)
-        .frame(height: 24)
-        .background(Capsule().strokeBorder(Theme.divider))
+        .padding(.trailing, 4)
+        .frame(height: FlowLayout.chipHeight)
+        .background(Capsule().fill(Theme.chip.opacity(0.7)))
         .help(address.formatted)
     }
 }
