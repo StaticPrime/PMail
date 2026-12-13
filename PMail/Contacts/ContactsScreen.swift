@@ -9,9 +9,9 @@ struct ContactsScreen: View {
     let model: ContactsViewModel
 
     var body: some View {
-        HStack(spacing: 0) {
+        ModuleFrame(app: app, title: title) {
             ContactsSidebar(app: app, model: model)
-            Panel {
+        } content: {
                 VStack(spacing: 0) {
                     if model.needsSignIn {
                         Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
@@ -25,7 +25,15 @@ struct ContactsScreen: View {
                         ContactsList(app: app, model: model)
                     }
                 }
-            }
+        }
+    }
+
+    /// The group of contacts showing.
+    private var title: String {
+        switch model.section {
+        case .contacts: "Contacts"
+        case .other: "Other Contacts"
+        case let .label(name): name
         }
     }
 }

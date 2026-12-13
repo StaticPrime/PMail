@@ -9,9 +9,9 @@ struct MailScreen: View {
     let mail: MailViewModel
 
     var body: some View {
-        HStack(spacing: 0) {
+        ModuleFrame(app: app, title: title) {
             MailSidebar(app: app, mail: mail)
-            Panel {
+        } content: {
                 VStack(spacing: 0) {
                     if mail.needsSignIn {
                         Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
@@ -25,7 +25,6 @@ struct MailScreen: View {
                         MessageList(app: app, mail: mail)
                     }
                 }
-            }
         }
         .sheet(item: Binding(get: { mail.labelEditor }, set: { mail.labelEditor = $0 })) { editing in
             LabelEditorView(mail: mail, editing: editing)
@@ -47,6 +46,12 @@ struct MailScreen: View {
         } message: { _ in
             Text("Mail from blocked senders goes to \(mail.spamFolderName) as it arrives. You can unblock them in Settings.")
         }
+    }
+
+    /// The folder showing, or what was searched for.
+    private var title: String {
+        if mail.activeSearch != nil { return "Search Results" }
+        return mail.currentFolder.map { mail.displayName(for: $0) } ?? "All Mail"
     }
 }
 

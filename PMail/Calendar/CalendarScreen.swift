@@ -9,9 +9,9 @@ struct CalendarScreen: View {
     let model: CalendarViewModel
 
     var body: some View {
-        HStack(spacing: 0) {
+        ModuleFrame(app: app, title: model.title) {
             CalendarSidebar(app: app, model: model)
-            Panel {
+        } content: {
                 VStack(spacing: 0) {
                     if model.needsSignIn {
                         Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
@@ -38,7 +38,6 @@ struct CalendarScreen: View {
                         }
                     }
                 }
-            }
         }
         .alert("Discard unsaved changes?", isPresented: Binding(get: { model.asksToDiscardQuickDraft },
                                                                 set: { if !$0 { model.asksToDiscardQuickDraft = false } })) {
