@@ -29,6 +29,7 @@ struct LaterPicker<Label: View>: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .help(help)
+        .accessibilityLabel(help)
         .popover(isPresented: $showsCustom, arrowEdge: .bottom) {
             CustomTimePicker(title: heading, date: $custom) { date in
                 showsCustom = false
@@ -40,7 +41,7 @@ struct LaterPicker<Label: View>: View {
     }
 }
 
-/// A calendar and a time, for a snooze or a scheduled message at a time of one's own.
+/// A calendar and a time, for a snooze or a scheduled message at a time of one's own, with Save as a blue paw button.
 struct CustomTimePicker: View {
     let title: String
     @Binding var date: Date
@@ -49,78 +50,69 @@ struct CustomTimePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.pm(15, .medium)).foregroundStyle(Theme.textPrimary)
+            Text(title)
+                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
             DatePicker("Date", selection: $date, in: AppClock.now()..., displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .labelsHidden()
+                .frame(maxWidth: .infinity)
             DatePicker("Time", selection: $date, displayedComponents: .hourAndMinute)
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Save") { save(date) }
+                PawButton("Save", look: .blue, compact: true) { save(date) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(date <= AppClock.now())
             }
+            .padding(.top, 2)
         }
-        .padding(16)
+        .padding(18)
         .frame(width: 300)
     }
 }
 
-/// Send, with a menu on its right half for sending later.
+/// Send, as a compact blue paw button, with a menu at its end for sending later. While it's sending, the paw is a
+/// spinner.
 struct SplitSendButton: View {
     let isSending: Bool
     let send: () -> Void
     let schedule: (Date) -> Void
-    @State private var hovering = false
+
+    /// How much of the button's end the menu takes.
+    private static let menuWidth: CGFloat = 30
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: send) {
-                Text(isSending ? "Sending…" : "Send")
-                    .font(.pm(13, .semibold))
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.leading, 20)
-                    .padding(.trailing, 14)
-                    .frame(height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.return, modifiers: .command)
-            .help("Send (⌘Return)")
-            Rectangle().fill(Theme.onAccent.opacity(0.35)).frame(width: 1, height: 22)
-            LaterPicker(help: "Schedule send", heading: "Schedule send", choices: { LaterTimes.scheduleSend(now: AppClock.now()) },
-                        pick: schedule) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Theme.onAccent)
-                    .frame(width: 30, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .frame(width: 32)
+        Button(action: send) {
+            // Room at the end for the menu, which sits over it.
+            Text(isSending ? "Sending…" : "Send").padding(.trailing, Self.menuWidth + 1)
         }
-        .background(Capsule().fill(Theme.accent))
-        .shadow(color: .black.opacity(hovering ? 0.25 : 0), radius: 2, y: 1)
-        .onHover { hovering = $0 }
+        .buttonStyle(PawButtonStyle(look: .blue, busy: isSending, compact: true))
+        .keyboardShortcut(.return, modifiers: .command)
+        .help("Send (⌘Return)")
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                // White at 0.4 on the button's blue, to part Send from the menu.
+                Rectangle().fill(.white.opacity(0.4)).frame(width: 1, height: 18)
+                LaterPicker(help: "Schedule send", heading: "Schedule send", choices: { LaterTimes.scheduleSend(now: AppClock.now()) },
+                            pick: schedule) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: Self.menuWidth, height: 34)
+            }
+            .padding(.trailing, 4)
+        }
         .disabled(isSending)
-        .opacity(isSending ? 0.6 : 1)
     }
 }
 
-/// The note across the top of a panel while PMail is showing what it last loaded.
+/// The note across the top of a panel while PMail can't reach the server: a `Banner`, as the panel's other notes are.
 struct OfflineBanner: View {
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "wifi.slash").foregroundStyle(Theme.textSecondary)
-            Text("You’re offline. PMail is showing what it last loaded; new mail, sending and changes wait until it can reach the server.")
-                .font(.pm(12.5))
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(2)
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Theme.chip.opacity(0.6))
-        .accessibilityElement(children: .combine)
+        Banner(text: "You’re offline. New mail, sending and changes wait until PMail can reach the server.", symbol: "wifi.slash")
+            .accessibilityElement(children: .combine)
     }
 }
