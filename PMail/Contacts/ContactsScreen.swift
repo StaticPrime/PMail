@@ -71,7 +71,7 @@ private struct ContactsSidebar: View {
                             Text("Labels")
                                 .font(.pm(12, .semibold))
                                 .foregroundStyle(isOnBackdrop ? Theme.onBackdropSecondary : Theme.textSecondary)
-                                .padding(.leading, 26)
+                                .padding(.leading, 22)
                                 .padding(.top, 18)
                                 .padding(.bottom, 6)
                                 .accessibilityAddTraits(.isHeader)

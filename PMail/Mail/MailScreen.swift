@@ -149,7 +149,7 @@ struct MailSidebar: View {
             Spacer()
             trailing()
         }
-        .padding(.leading, 26)
+        .padding(.leading, 22)
         .padding(.trailing, 8)
         .padding(.top, 20)
         .padding(.bottom, 6)
