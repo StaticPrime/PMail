@@ -320,7 +320,7 @@ final class UpdateController {
         }
     }
 
-    /// Asks whether to install `update`, which Check for Updates… found: Update installs it as the banner's Click Here does.
+    /// Asks whether to install `update`, which Check for Updates… found: Update installs it as the banner's Update does.
     private func offer(_ update: AvailableUpdate) {
         log.info("Asking whether to install \(update.version.description, privacy: .public)")
         let alert = NSAlert()
@@ -368,7 +368,7 @@ final class UpdateController {
 
     // MARK: Updating
 
-    /// The banner's Click Here: installs the newer version, or opens its page in the App Store.
+    /// The banner's Update: installs the newer version, or opens its page in the App Store.
     func installFromBanner() {
         guard let update = banner.update, updating == nil else { return }
         switch update.source {

@@ -2,8 +2,9 @@ import AppKit
 import PMailKit
 import SwiftUI
 
-/// Settings ▸ Junk Mail ▸ Advanced: the rule for "Do what’s set up under Advanced". A description, whether all or any
-/// of its conditions must be met, the conditions and the actions, each row with − and + to take it away or add one after it.
+/// Settings ▸ Junk Mail ▸ Advanced: the rule for "Do what’s set up under Advanced", as a sheet in the shared look (an
+/// icon tile and a rounded title across the top, OK as the paw button). A description, whether all or any of its
+/// conditions must be met, the conditions and the actions, each row with − and + to take it away or add one after it.
 struct RuleEditor: View {
     @State var rule: MailRule
     let accounts: [Account]
@@ -24,47 +25,57 @@ struct RuleEditor: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Description:")
-                TextField("Description", text: $rule.description).labelsHidden()
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                IconTile(symbol: "xmark.bin.fill", palette: .coral, size: 42)
+                Text("Advanced")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
             }
-            HStack(spacing: 6) {
-                Text("If")
-                Picker("All or any", selection: $rule.matchesAll) {
-                    Text("all").tag(true)
-                    Text("any").tag(false)
+            .padding(.bottom, 18)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Description:")
+                    TextField("Description", text: $rule.description).labelsHidden()
                 }
-                .labelsHidden()
-                .fixedSize()
-                Text("of the following conditions are met:")
-            }
-            rows {
-                ForEach($rule.conditions) { $condition in
-                    ConditionRow(condition: $condition, accounts: accounts, canRemove: rule.conditions.count > 1,
-                                 add: { add(after: condition.id) }, remove: { rule.conditions.removeAll { $0.id == condition.id } })
+                HStack(spacing: 6) {
+                    Text("If")
+                    Picker("All or any", selection: $rule.matchesAll) {
+                        Text("all").tag(true)
+                        Text("any").tag(false)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    Text("of the following conditions are met:")
+                }
+                rows {
+                    ForEach($rule.conditions) { $condition in
+                        ConditionRow(condition: $condition, accounts: accounts, canRemove: rule.conditions.count > 1,
+                                     add: { add(after: condition.id) }, remove: { rule.conditions.removeAll { $0.id == condition.id } })
+                    }
+                }
+                Text("Do the following:")
+                rows {
+                    ForEach($rule.actions) { $action in
+                        ActionRow(action: $action, canRemove: rule.actions.count > 1,
+                                  add: { addAction(after: action.id) }, remove: { rule.actions.removeAll { $0.id == action.id } })
+                    }
                 }
             }
-            Text("Do the following:")
-            rows {
-                ForEach($rule.actions) { $action in
-                    ActionRow(action: $action, canRemove: rule.actions.count > 1,
-                              add: { addAction(after: action.id) }, remove: { rule.actions.removeAll { $0.id == action.id } })
-                }
-            }
-            HStack {
-                Text("Conditions about a message’s text, headers or attachments load the whole message first.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("OK") {
+                OutlinePillButton(title: "Cancel", height: 34) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                PawButton("OK", look: .blue, compact: true) {
                     onSave(rule)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 20)
         }
-        .padding(20)
+        .padding(24)
         .frame(width: 700)
     }
 

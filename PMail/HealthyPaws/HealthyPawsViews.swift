@@ -2,38 +2,41 @@ import PMailKit
 import SwiftUI
 
 /// "HealthyPaws is on this Mac. Should PMail work with it?", asked when PMail opens and no one has answered here or in
-/// HealthyPaws. Closing it unanswered leaves it to be asked another time.
+/// HealthyPaws, as a sheet in the shared look: an icon tile and a rounded title, a line on what it does, and Turn On as
+/// the paw button. Closing it unanswered leaves it to be asked another time.
 struct HealthyPawsQuestion: View {
     let app: AppModel
     private let healthyPaws = HealthyPaws.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 14) {
-                Image(systemName: "cross.case.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 44)
-                    .accessibilityHidden(true)
+                IconTile(symbol: "cross.case.fill", palette: .green, size: 42)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("HealthyPaws is on this Mac. Should PMail work with it?")
-                        .font(.pm(15, .semibold)).foregroundStyle(Theme.textPrimary)
-                    Text("HealthyPaws, PuggleSoft’s free malware scanner, can check your email for phishing and send what it flags to the spam folder, and check attachments before they’re opened or saved. Mail from people in your contacts, and from senders you’ve marked as not spam, isn’t checked for phishing. Nothing leaves your Mac.")
-                        .font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
-                    Text("You can change this later in Settings ▸ Integrations.")
-                        .font(.pm(11.5)).foregroundStyle(Theme.textTertiary)
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("HealthyPaws, PuggleSoft’s free malware scanner, can check your email for phishing and send what it flags to the spam folder, and check attachments before they’re opened or saved.")
+                        .font(.pm(13)).foregroundStyle(Theme.textSecondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            .padding(.horizontal, 24)
+            .padding(.top, 22)
+            .padding(.bottom, 20)
+            Rectangle().fill(Theme.divider).frame(height: 1)
+            HStack(spacing: 10) {
                 Spacer()
-                Button("No Thanks") { answer(false) }
-                Button("Turn On") { answer(true) }
+                OutlinePillButton(title: "No Thanks", height: 34) { answer(false) }
+                PawButton("Turn On", look: .blue, compact: true) { answer(true) }
                     .keyboardShortcut(.defaultAction)
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
         }
-        .padding(22)
-        .frame(width: 460)
+        .frame(width: 480)
+        .background(Theme.surface)
         .onExitCommand { app.sheet = nil }
         .onAppear {
             healthyPaws.isAsking = true
@@ -60,7 +63,7 @@ struct IntegrationsSettingsPane: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("HealthyPaws") {
                 if !healthyPaws.isInstalled {
                     Text("HealthyPaws, PuggleSoft’s free malware scanner, isn’t installed on this Mac.")
                         .foregroundStyle(.secondary)
@@ -74,22 +77,13 @@ struct IntegrationsSettingsPane: View {
                             .font(.pm(11.5)).foregroundStyle(Theme.danger)
                     }
                 }
-            } header: {
-                Text("HealthyPaws")
-            } footer: {
-                Text("Turning this off turns it off in HealthyPaws too. Nothing leaves your Mac.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
             }
             if healthyPaws.isOn, healthyPaws.isInstalled {
                 Section("Phishing") {
                     Toggle("Check every email for phishing", isOn: $healthyPaws.checksPhishing)
-                    Text("New mail is checked as it arrives, and older mail as you open it. What’s flagged goes to the spam folder. Mail from people in your contacts, and from senders you’ve marked as not spam, isn’t checked.")
-                        .font(.pm(11.5)).foregroundStyle(.secondary)
                 }
                 Section("Attachments") {
                     Toggle("Scan attachments", isOn: $healthyPaws.scansAttachments)
-                    Text("A file is checked before it’s opened, saved, previewed or sent. One HealthyPaws flags is blocked until you mark it as safe, or move the email to the Trash. Nothing is opened while HealthyPaws can’t check it.")
-                        .font(.pm(11.5)).foregroundStyle(.secondary)
                 }
             }
         }
