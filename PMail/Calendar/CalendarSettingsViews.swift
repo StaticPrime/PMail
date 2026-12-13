@@ -276,8 +276,7 @@ struct CalendarSettingsPane: View {
         } header: {
             Text("Invitations that conflict")
         } footer: {
-            Text("For new invitations that overlap an event you’re going to on this account’s own calendars: PMail answers them for you "
-                 + "while it’s open, and sends the organizer your message.")
+            Text("PMail answers new invitations that overlap an event you’re going to, while it’s open.")
                 .font(.pm(11.5)).foregroundStyle(.secondary)
         }
     }
