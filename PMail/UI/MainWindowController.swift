@@ -8,6 +8,8 @@ import SwiftUI
 final class WindowChrome {
     /// Whether it's full screen, where its close, minimize and zoom buttons are hidden.
     var isFullScreen = false
+    /// The window, whose own colour goes with the backdrop's.
+    @ObservationIgnored weak var window: NSWindow?
 }
 
 /// The main window: no title bar or toolbar showing, the window's buttons at the top left over the sidebar panel, and
@@ -27,11 +29,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        // The backdrop's own darkest blue, so nothing light shows as the window opens or grows.
-        window.backgroundColor = Theme.backdropFloorNS
+        // The backdrop's darkest colour, so nothing light shows as the window opens or grows.
+        window.backgroundColor = NSColor(Backdrop.mail.colors.bottom)
         window.minSize = NSSize(width: 980, height: 620)
         window.isRestorable = false
         super.init(window: window)
+        chrome.window = window
         window.delegate = self
         let host = NSHostingView(rootView: RootView(app: app, chrome: chrome))
         host.sizingOptions = []

@@ -9,7 +9,10 @@ struct RootView: View {
     @Bindable var app: AppModel
     let chrome: WindowChrome
 
+    private var backdrop: Backdrop { app.current == nil ? .mail : app.module.backdrop }
+
     var body: some View {
+        let floor = backdrop.colors.bottom
         Group {
             if let session = app.current {
                 module(for: session)
@@ -25,7 +28,9 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The band along the top moves the window wherever nothing in it takes the click, as a title bar does.
         .background(alignment: .top) { WindowDragArea().frame(height: FrameMetrics.panelTop) }
-        .background { WindowBackdrop(backdrop: app.current == nil ? .mail : app.module.backdrop) }
+        .background { WindowBackdrop(backdrop: backdrop) }
+        // The window's own colour, seen for a moment as it grows, goes with the backdrop's.
+        .onChange(of: floor, initial: true) { chrome.window?.backgroundColor = NSColor(floor) }
         .ignoresSafeArea(.container, edges: .top)
         .environment(\.windowIsFullScreen, chrome.isFullScreen)
         .overlay(alignment: .bottomTrailing) { ComposeDock(app: app) }

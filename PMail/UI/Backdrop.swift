@@ -2,9 +2,11 @@ import SwiftUI
 
 // The deep backdrops PMail's sections sit on, the colours of what's drawn on them, and the colours of its paw buttons:
 // the look PMail shares with GuardDog, TidyPaws and HealthyPaws. Every pair is measured: white words read at 7.8:1 or
-// better on every backdrop, and at 6.4:1 or better on a card on one.
+// better on every section's own backdrop, and at 6.4:1 or better on a card on one; on the colours to choose from
+// (BackdropColor) at 5.8:1 and 5:1 or better.
 
-/// The deep gradient behind a section, chosen by what it's about.
+/// The deep gradient behind a section. Its colour is the one chosen in Settings ▸ General ▸ Background color; with
+/// Rotating colors on, it goes by what the section is about.
 enum Backdrop: CaseIterable {
     /// Mail, and the welcome before any account is added: PMail's deep blue.
     case mail
@@ -15,12 +17,18 @@ enum Backdrop: CaseIterable {
 
     /// Top to bottom.
     var colors: (top: Color, bottom: Color) {
-        let pair: (UInt32, UInt32) = switch self {
+        let choice = BackdropChoice.shared
+        let pair = choice.rotating ? own : choice.color.pair
+        return (Theme.hex(pair.0), Theme.hex(pair.1))
+    }
+
+    /// The section's own colours, for Rotating colors.
+    private var own: (UInt32, UInt32) {
+        switch self {
         case .mail: (0x1A4A9E, 0x06142E)
         case .calendar: (0x8A1F2B, 0x2A070B)
         case .contacts: (0x0F5C52, 0x052320)
         }
-        return (Theme.hex(pair.0), Theme.hex(pair.1))
     }
 }
 

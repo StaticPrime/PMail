@@ -334,21 +334,23 @@ extension PageTitle {
 
 // MARK: - The backdrop
 
-/// The window's backdrop: the part's deep gradient, crossfading to the next part's (at once with Reduce Motion).
+/// The window's backdrop: the part's deep gradient, crossfading to the next part's colour (at once with Reduce Motion).
+/// Parts of one colour share one backdrop: two of the same fading past each other would flash.
 struct WindowBackdrop: View {
     let backdrop: Backdrop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let colors = backdrop.colors
         ZStack {
-            // The darkest of the backdrops, under the crossfade.
-            Theme.backdropFloor
+            // The part's darkest, under the crossfade.
+            colors.bottom
             SceneBackdrop(backdrop)
-                .id(backdrop)
+                .id([colors.top, colors.bottom])
                 .transition(.opacity)
         }
         .ignoresSafeArea()
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: backdrop)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: [colors.top, colors.bottom])
         .accessibilityHidden(true)
     }
 }

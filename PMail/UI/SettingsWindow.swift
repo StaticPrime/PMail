@@ -124,6 +124,7 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
+            BackdropColorSettings()
             Section("New mail") {
                 Toggle("Show a notification when new mail arrives", isOn: $notifyNewMail)
                 Picker("Check for new mail", selection: $checkMinutes) {

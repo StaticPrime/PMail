@@ -36,10 +36,6 @@ enum Theme {
 
     /// A quiet ground on a panel, for a box within it.
     static let canvas = dynamic(light: 0xF6F8FC, dark: 0x1B1C1E)
-    /// What's under the window's backdrops while one crossfades to the next, and the window's own colour: the foot of
-    /// Mail's.
-    static let backdropFloor = hex(0x06142E)
-    static let backdropFloorNS = hexNS(0x06142E)
     /// The white panels the lists and pages sit on.
     static let surface = dynamic(light: 0xFFFFFF, dark: 0x232427)
     static let surfaceRaised = dynamic(light: 0xFFFFFF, dark: 0x2B2C30)
