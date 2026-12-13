@@ -1,25 +1,34 @@
 import SwiftUI
 
-/// Which system a flagged file is malware for, as a small coloured picture of it: Windows' panes, the Android robot, the
-/// Linux penguin or a phone. All are drawn here, as HealthyPaws draws them.
+/// Which system a flagged file is malware for, as a small coloured picture of it on a white tile: Windows' panes, the
+/// Android robot, the Linux penguin or a phone. All are drawn here, as HealthyPaws draws them. The tile is the same on a
+/// light or dark panel, so each picture reads on both.
 struct SystemBadge: View {
     /// As HealthyPaws names it.
     let system: String
-    var size: CGFloat = 28
+    /// The tile's; the picture on it is a little under two thirds of that.
+    var size: CGFloat = 40
 
     var body: some View {
-        Group {
-            switch system {
-            case "windows": Canvas { context, size in Self.window(&context, size) }
-            case "android": Canvas { context, size in Self.robot(&context, size) }
-            case "linux": Canvas { context, size in Self.penguin(&context, size) }
-            default:
-                Image(systemName: system == "ios" ? "iphone" : "desktopcomputer").resizable().scaledToFit()
-                    .foregroundStyle(Color(red: 0.45, green: 0.45, blue: 0.5))
-            }
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        shape
+            .fill(LinearGradient(colors: [.white, Theme.hex(0xE3E9EC)], startPoint: .top, endPoint: .bottom))
+            .overlay { shape.strokeBorder(.black.opacity(0.08), lineWidth: 1) }
+            .overlay { picture.frame(width: size * 0.64, height: size * 0.64) }
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.2), radius: size * 0.1, y: size * 0.05)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var picture: some View {
+        switch system {
+        case "windows": Canvas { context, size in Self.window(&context, size) }
+        case "android": Canvas { context, size in Self.robot(&context, size) }
+        case "linux": Canvas { context, size in Self.penguin(&context, size) }
+        default:
+            Image(systemName: system == "ios" ? "iphone" : "desktopcomputer").resizable().scaledToFit()
+                .foregroundStyle(Color(red: 0.45, green: 0.45, blue: 0.5))
         }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 
     /// Squares are given on a grid of 100.

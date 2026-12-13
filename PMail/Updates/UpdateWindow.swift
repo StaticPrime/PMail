@@ -28,9 +28,9 @@ final class UpdateWindowModel {
     var onCancel: () -> Void = {}
 }
 
-/// The splash screen: a borderless window with PMail's logo, in the middle of the screen while PMail opens. When PMail
-/// updates itself as it opens, the same window says so and shows the download's and then the installation's progress.
-/// Like the main window, it's light or dark as the Mac is.
+/// The splash screen: a borderless window with PMail's pug and name, in the middle of the screen while PMail opens. When
+/// PMail updates itself as it opens, the same window says so and shows the download's and then the installation's
+/// progress. It's always dark: the pug on its disc, on Mail's deep blue.
 final class UpdateWindowController: NSWindowController {
     let model = UpdateWindowModel()
     static let size = NSSize(width: 380, height: 380)
@@ -113,56 +113,61 @@ struct UpdateView: View {
     private var isSplash: Bool { model.stage == .splash }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: UpdateWindowController.cornerRadius, style: .continuous)
         VStack(spacing: 0) {
-            Image("AboutLogo")
-                .resizable()
-                .interpolation(.high)
-                .frame(width: isSplash ? 240 : 170, height: isSplash ? 240 : 170)
-                .accessibilityLabel(appName)
+            PugDisc(size: isSplash ? 200 : 140, busy: !isSplash)
             if isSplash {
+                Text(appName)
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.onBackdrop)
+                    .padding(.top, 10)
                 Text(AboutView.version)
-                    .font(.pm(11))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.top, 14)
+                    .font(.pm(12))
+                    .foregroundStyle(Theme.onBackdropSecondary)
+                    .padding(.top, 2)
             } else {
                 progress
+                    .padding(.top, 14)
             }
         }
-        .padding(.horizontal, 40)
+        .padding(.horizontal, 36)
         .frame(width: UpdateWindowController.size.width, height: UpdateWindowController.size.height)
-        .background(Theme.surface)
-        // A hairline edge, so the window stands out from a dark desktop as well as a light one.
-        .overlay(RoundedRectangle(cornerRadius: UpdateWindowController.cornerRadius, style: .continuous).strokeBorder(Theme.divider))
+        .background { SceneBackdrop(.mail) }
+        // A fine edge, so the window stands out from a dark desktop as well as a light one.
+        .overlay(shape.strokeBorder(.white.opacity(0.16)))
+        .clipShape(shape)
+        .onBackdrop()
         .animation(.easeInOut(duration: 0.25), value: model.stage)
     }
 
+    /// The download's or the installation's progress: a light blue bar and white words.
     private var progress: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("\(appName) is Updating")
-                .font(.pm(17, .semibold))
-                .foregroundStyle(Theme.textPrimary)
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.onBackdrop)
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 16)
+                .padding(.bottom, 14)
             ProgressView(value: fraction)
-                .progressViewStyle(.linear)
-                .tint(Theme.accent)
+                .progressViewStyle(UpdateBarStyle())
                 .accessibilityLabel(caption)
             HStack(alignment: .firstTextBaseline) {
                 Text(caption)
-                    .font(.pm(12))
-                    .foregroundStyle(Theme.textPrimary)
+                    .font(.pm(12, .medium))
+                    .foregroundStyle(Theme.onBackdrop)
                     .monospacedDigit()
                 Spacer(minLength: 8)
                 if model.canCancel {
                     Button("Cancel") { model.onCancel() }
-                        .controlSize(.small)
+                        .buttonStyle(PillButtonStyle(compact: true))
+                        .keyboardShortcut(.cancelAction)
                 }
             }
-            .frame(height: 22)
+            .frame(height: 30)
             .padding(.top, 6)
             Text(detail)
                 .font(.pm(11))
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(Theme.onBackdropSecondary)
                 .lineLimit(2, reservesSpace: true)
                 .padding(.top, 2)
         }
@@ -206,10 +211,28 @@ struct UpdateView: View {
     }
 }
 
-/// The banner across the top of the main window, under its top bar, when there's a newer version: Click Here installs
-/// it (or, for a copy from the App Store, opens its page there).
+/// The update's bar: PMail's light blue on a frosted track, whether or not the window is the one in use. The bar stands
+/// out from its track at 3.5:1 or better, and from the deep blue at 5:1 or better.
+private struct UpdateBarStyle: ProgressViewStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.16))
+                Capsule().fill(Theme.onBackdropAccent)
+                    .frame(width: proxy.size.width * min(max(configuration.fractionCompleted ?? 0, 0), 1))
+            }
+        }
+        .frame(height: 6)
+    }
+}
+
+/// The banner across the top of the window's content column when there's a newer version, as TidyPaws' and HealthyPaws'
+/// are: a card on the backdrop with Update (which installs it or, for a copy from the App Store, opens its page there)
+/// and a way to dismiss it. It draws its own backdrop under the card, Mail's unless it's given the part's, so it reads
+/// the same wherever it's put: white words on it read at 6.4:1 or better.
 struct UpdateBannerView: View {
     let banner: UpdateBanner
+    var backdrop = Backdrop.mail
 
     private var appName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ProcessInfo.processInfo.processName
@@ -217,36 +240,38 @@ struct UpdateBannerView: View {
 
     var body: some View {
         if let update = banner.visibleUpdate {
-            HStack(spacing: 10) {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            let colors = backdrop.colors
+            HStack(spacing: 12) {
                 Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Theme.accent)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(update.isFromAppStore
-                         ? "A new version of \(appName) (\(update.version.description)) is available on the App Store."
-                         : "A new version of \(appName) (\(update.version.description)) is available.")
-                        .foregroundStyle(Theme.onSelection)
-                    Button("Click Here") { UpdateController.shared.installFromBanner() }
-                        .buttonStyle(.plain)
-                        .font(.pm(12.5, .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .pointingHand()
-                        .help(update.isFromAppStore ? "Open \(appName) in the App Store" : "Download and install version \(update.version.description)")
-                    Text("to update.")
-                        .foregroundStyle(Theme.onSelection)
-                }
-                .font(.pm(12.5))
-                .lineLimit(1)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Theme.onBackdrop)
+                    .accessibilityHidden(true)
+                Text(update.isFromAppStore
+                     ? "A new version of \(appName) (\(update.version.description)) is available on the App Store."
+                     : "A new version of \(appName) (\(update.version.description)) is available.")
+                    .font(.pm(13, .medium))
+                    .foregroundStyle(Theme.onBackdrop)
+                    .lineLimit(1)
                 Spacer(minLength: 8)
-                IconButton(symbol: "xmark", help: "Dismiss", size: 24, iconSize: 10) { banner.isDismissed = true }
+                Button("Update") { UpdateController.shared.installFromBanner() }
+                    .buttonStyle(PillButtonStyle(prominent: true, compact: true))
+                    .help(update.isFromAppStore ? "Open \(appName) in the App Store" : "Download and install version \(update.version.description)")
+                IconButton(symbol: "xmark", help: "Dismiss", size: 26, iconSize: 11, tint: Theme.onBackdrop) { banner.isDismissed = true }
             }
-            .padding(.leading, 14)
+            .padding(.leading, 16)
             .padding(.trailing, 8)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.selection.opacity(0.85)))
-            .glass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), tint: Theme.selection)
+            .padding(.vertical, 8)
+            .background {
+                shape.fill(LinearGradient(colors: [colors.top, colors.bottom], startPoint: .leading, endPoint: .trailing))
+                shape.fill(Theme.cardFill)
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.06)],
+                                                  startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+            .onBackdrop()
             .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            .padding(.vertical, 10)
             .accessibilityElement(children: .contain)
         }
     }

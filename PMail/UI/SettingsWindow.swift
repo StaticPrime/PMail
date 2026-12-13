@@ -132,11 +132,12 @@ private struct GeneralSettings: View {
                     Text("Every 5 minutes").tag(5)
                     Text("Every 15 minutes").tag(15)
                 }
-                Text("An IMAP account (iCloud included) is watched while it’s showing: new mail appears the moment its server says so, or within a minute.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
             }
             Section("Keyboard") {
-                Toggle("Single-key shortcuts (C to compose, E to archive, J and K to move…)", isOn: $singleKeys)
+                Toggle(isOn: $singleKeys) {
+                    Text("Single-key shortcuts")
+                    Text("C to compose, E to archive, J and K to move…")
+                }
                 Button("Show All Shortcuts") { app.sheet = .shortcuts }
             }
             Section {
@@ -157,8 +158,7 @@ private struct GeneralSettings: View {
     @ViewBuilder private var updates: some View {
         switch UpdateController.shared.capability {
         case .appStore:
-            Text("The App Store keeps PMail up to date. When it has a new version, a banner at the top of the window says so.")
-                .font(.pm(11.5)).foregroundStyle(.secondary)
+            Text("The App Store keeps PMail up to date.").foregroundStyle(.secondary)
         case let .none(reason):
             automaticToggle
             Text(reason).font(.pm(11.5)).foregroundStyle(.secondary)
@@ -167,10 +167,8 @@ private struct GeneralSettings: View {
         }
     }
 
-    @ViewBuilder private var automaticToggle: some View {
+    private var automaticToggle: some View {
         Toggle("Automatic Updates", isOn: $automaticUpdates)
-        Text("When PMail opens, it checks for a new version. With Automatic Updates on, it downloads the new version and installs it, then opens again. With it off, a banner at the top of the window says when a new version is available.")
-            .font(.pm(11.5)).foregroundStyle(.secondary)
     }
 }
 
@@ -187,20 +185,13 @@ private struct MailSettings: View {
                 Picker("Undo Send", selection: $undoSeconds) {
                     ForEach(UndoSend.choices, id: \.self) { Text($0 == 1 ? "1 second" : "\($0) seconds").tag($0) }
                 }
-                Text("Messages wait this long before they go, and events before they’re saved, moved or deleted, so Undo can stop them.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
-                Text("Whether pictures in messages load is set in Privacy.").font(.pm(11.5)).foregroundStyle(.secondary)
                 Toggle("Add people I write to to Contacts", isOn: $addsPeople)
-                Text("Everyone you send mail to (To, Cc and Bcc) who isn't in your contacts yet. Where your account can look people up (your organization’s directory on Google Workspace and Microsoft work or school accounts, or the people Google has seen you write to), they’re added with what it finds: name, phone, job and company. Otherwise PMail asks “Add to Contacts?” once for each address.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
             }
             Section("Inbox categories") {
                 Toggle("Sort the inbox into categories", isOn: Binding(get: { sortsCategories }, set: { on in
                     sortsCategories = on
                     for session in app.accounts.sessions.values { session.mail.categoriesSettingChanged() }
                 }))
-                Text("Shows the inbox in tabs, each with its unread count: the server's own on Google and Microsoft accounts, and Primary, Transactions, Updates, Promotions and Social, sorted on this Mac, for the others. Move a conversation to another category (or drag it onto a tab) and that sender's mail goes there from now on; Accounts lists them. Off, every inbox is one list.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
             }
         }
         .settingsPane()
@@ -262,14 +253,11 @@ private struct AccountSettings: View {
         }
     }
 
-    /// Senders blocked from Report spam, each with Unblock.
-    private func blockedSection(_ mail: MailViewModel?) -> some View {
+    /// Senders blocked from Report spam, each with Unblock; hidden while no one is.
+    @ViewBuilder private func blockedSection(_ mail: MailViewModel?) -> some View {
         let blocked = mail?.blockedSenders ?? []
-        return Section("Blocked senders") {
-            if blocked.isEmpty {
-                Text("No one is blocked. Report spam offers to block the sender, or everything from their domain, so their mail goes to \(mail?.spamFolderName ?? "Junk") as it arrives.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
-            } else {
+        if !blocked.isEmpty {
+            Section("Blocked senders") {
                 ScrollView {
                     VStack(spacing: 6) {
                         ForEach(blocked) { sender in
@@ -286,11 +274,12 @@ private struct AccountSettings: View {
         }
     }
 
-    /// Senders put in an inbox category by hand, each with its category and Sort Automatically.
-    private func categoriesSection(_ mail: MailViewModel?) -> some View {
+    /// Senders put in an inbox category by hand, each with its category and Sort Automatically; hidden while there are
+    /// none.
+    @ViewBuilder private func categoriesSection(_ mail: MailViewModel?) -> some View {
         let choices = (mail?.senderCategories ?? [:]).sorted { $0.key < $1.key }
-        return Section("Senders in categories") {
-            if let mail, !choices.isEmpty {
+        if let mail, !choices.isEmpty {
+            Section("Senders in categories") {
                 ScrollView {
                     VStack(spacing: 6) {
                         ForEach(choices, id: \.key) { sender, category in
@@ -308,9 +297,6 @@ private struct AccountSettings: View {
                     }
                 }
                 .frame(height: min(CGFloat(choices.count) * 30, 180))
-            } else {
-                Text("Move a conversation to another category and its sender shows here, to change or to sort automatically again.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
             }
         }
     }
@@ -330,16 +316,13 @@ private struct PrivacySettingsPane: View {
     var body: some View {
         Form {
             Section("Mail activity") {
-                Toggle("Protect mail activity", isOn: $privacy.protectsMailActivity)
-                Text("New mail’s pictures load in the background as it arrives, whether you open it or not, so senders can’t tell whether or when you read it. They load through PMail’s own loader, with no cookies and nothing that says which app or Mac asked. Senders still see your IP address unless you hide it below.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
+                Toggle(isOn: $privacy.protectsMailActivity) {
+                    Text("Protect mail activity")
+                    Text("New mail’s pictures load in the background as it arrives, so senders can’t tell whether or when you read it.")
+                }
                 Toggle("Block all remote content", isOn: Binding(get: { !privacy.protectsMailActivity && privacy.blocksRemoteContent },
                                                                set: { privacy.blocksRemoteContent = $0 }))
                     .disabled(privacy.protectsMailActivity)
-                Text(privacy.protectsMailActivity
-                    ? "Not needed while mail activity is protected: every message’s pictures load privately."
-                    : "Pictures and other content from the internet load only when you ask: for one message, or always for a sender you choose. With this and Protect Mail Activity both off, pictures load as you open a message, which tells the sender you read it.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
             }
             Section("Hide IP address") {
                 Toggle("Hide my IP address from senders", isOn: $privacy.hidesIPAddress)
@@ -360,21 +343,22 @@ private struct PrivacySettingsPane: View {
                     TextField("User name", text: $privacy.proxy.username, prompt: Text("Optional"))
                     SecureField("Password", text: $password, prompt: Text("Optional"))
                         .onChange(of: password) { savePassword(after: .milliseconds(600)) }
-                    HStack(spacing: 8) {
-                        Button("Test Proxy", action: test).disabled(checking || !privacy.proxy.isComplete)
-                        if checking { ProgressView().controlSize(.small) }
+                    HStack(spacing: 10) {
+                        // The one thing to do once the proxy is filled in.
+                        PawButton("Test Proxy", look: .blue, busy: checking, compact: true, action: test)
+                            .disabled(checking || !privacy.proxy.isComplete)
                         if let check {
                             Image(systemName: check.passed ? "checkmark.circle.fill" : "exclamationmark.circle").foregroundStyle(check.passed ? .green : .orange)
                             Text(check.text).font(.pm(11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
-                Text(hideIPCaption).font(.pm(11.5)).foregroundStyle(.secondary)
             }
             Section("Event locations") {
-                Toggle("Suggest places from Apple Maps", isOn: $privacy.suggestsPlaces)
-                Text("As you type an event’s location, what you’ve typed goes to Apple to find matching places and addresses. It goes straight to Apple, not through Tor or your proxy.")
-                    .font(.pm(11.5)).foregroundStyle(.secondary)
+                Toggle(isOn: $privacy.suggestsPlaces) {
+                    Text("Suggest places from Apple Maps")
+                    Text("As you type an event’s location, what you’ve typed goes to Apple to find matching places and addresses.")
+                }
             }
             if !privacy.trustedImageSenders.isEmpty {
                 Section("Senders whose pictures always show") {
@@ -385,7 +369,6 @@ private struct PrivacySettingsPane: View {
                             Button("Remove") { privacy.trustedImageSenders.remove(sender) }
                         }
                     }
-                    Text("Their pictures load even while remote content is blocked.").font(.pm(11.5)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -400,10 +383,10 @@ private struct PrivacySettingsPane: View {
         switch tor.state {
         case .off:
             EmptyView()
-        case let .connecting(percent, step):
+        case let .connecting(percent, _):
             VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: Double(percent), total: 100)
-                Text("Connecting to Tor… \(percent)% (\(step))").font(.pm(11.5)).foregroundStyle(.secondary)
+                Text("Connecting to Tor…").font(.pm(11.5)).foregroundStyle(.secondary)
             }
         case .connected:
             HStack(spacing: 6) {
@@ -415,20 +398,8 @@ private struct PrivacySettingsPane: View {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
                 Text(reason).font(.pm(11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("Try Again") { tor.retry() }
+                PawButton("Try Again", look: .blue, compact: true) { tor.retry() }
             }
-        }
-    }
-
-    private var hideIPCaption: String {
-        guard privacy.hidesIPAddress else {
-            return "Senders see a Tor relay’s address, or your own proxy’s, instead of yours, so they can’t tell where you are. Tor is built into PMail and runs only while this is on."
-        }
-        switch privacy.ipRoute {
-        case .tor:
-            return "Senders see a Tor relay’s address instead of yours. Tor runs only while this is on; connecting takes a few seconds, pictures load more slowly, and a few image hosts refuse Tor. Nothing loads directly meanwhile, or if Tor can’t connect. Your mail servers are still reached directly."
-        case .proxy:
-            return "Senders see your proxy’s address instead of yours. Use a SOCKS5 or HTTP proxy, from your VPN provider, say. While this is on, nothing loads directly: if the proxy can’t be reached, pictures don’t load. Your mail servers are still reached directly."
         }
     }
 
@@ -484,58 +455,139 @@ private struct SigningInSettings: View {
         .settingsPane()
     }
 
-    private func status(_ ready: Bool, variable: String) -> some View {
-        HStack(spacing: 6) {
+    /// Set up or not; what a copy built without it is missing is in the help.
+    @ViewBuilder private func status(_ ready: Bool, variable: String) -> some View {
+        let label = HStack(spacing: 6) {
             Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.circle").foregroundStyle(ready ? .green : .orange)
-            Text(ready ? "Set up" : "Not set up (\(variable))").foregroundStyle(.secondary).textSelection(.enabled)
+            Text(ready ? "Set up" : "Not set up").foregroundStyle(.secondary)
         }
+        if ready { label } else { label.help(variable) }
     }
 }
 
-/// Help ▸ Keyboard Shortcuts.
+/// Help ▸ Keyboard Shortcuts, as a sheet in the shared look: an icon tile and a rounded title across the top, and the
+/// shortcuts in groups, each key on a key cap.
 struct ShortcutsView: View {
     @Environment(\.dismiss) private var dismiss
 
-    private let groups: [(String, [(String, String)])] = [
-        ("Anywhere", [("⌘N", "New message"), ("⌥⌘N", "New event"), ("⌘1  ⌘2  ⌘3", "Mail, Calendar, Contacts"), ("⌘F or /", "Search"),
-                      ("⌃⌘1…9", "Switch account"), ("⌃⌘S", "Hide or show the sidebar"), ("⇧⌘N", "Refresh")]),
-        ("Mail", [("C", "Compose"), ("E", "Archive"), ("#", "Delete"), ("!", "Report spam"), ("S", "Star or unstar"), ("R", "Reply"),
-                  ("A", "Reply all"), ("F", "Forward"), ("J  K", "Older or newer conversation"), ("U", "Back to the list"),
-                  ("⇧I  ⇧U", "Mark read or unread"), ("⌘Return", "Send")]),
-        ("Calendar", [("C", "Create an event"), ("D  W  M  A", "Day, week, month or schedule"), ("T", "Today"), ("J  K", "Next or previous")]),
-        ("Writing", [("⌘B  ⌘I  ⌘U", "Bold, italic, underline"), ("⌘K", "Insert link")]),
+    private struct ShortcutGroup {
+        let name: String
+        let symbol: String
+        let palette: TilePalette
+        let shortcuts: [(keys: String, action: String)]
+    }
+
+    private let groups: [ShortcutGroup] = [
+        ShortcutGroup(name: "Anywhere", symbol: "command", palette: .violet, shortcuts: [
+            ("⌘N", "New message"), ("⌥⌘N", "New event"), ("⌘1  ⌘2  ⌘3", "Mail, Calendar, Contacts"), ("⌘F or /", "Search"),
+            ("⌃⌘1…9", "Switch account"), ("⌃⌘S", "Hide or show the sidebar"), ("⇧⌘N", "Refresh"),
+        ]),
+        ShortcutGroup(name: "Mail", symbol: "envelope.fill", palette: .blue, shortcuts: [
+            ("C", "Compose"), ("E", "Archive"), ("#", "Delete"), ("!", "Report spam"), ("S", "Star or unstar"), ("R", "Reply"),
+            ("A", "Reply all"), ("F", "Forward"), ("J  K", "Older or newer conversation"), ("U", "Back to the list"),
+            ("⇧I  ⇧U", "Mark read or unread"), ("⌘Return", "Send"),
+        ]),
+        ShortcutGroup(name: "Calendar", symbol: "calendar", palette: .coral, shortcuts: [
+            ("C", "Create an event"), ("D  W  M  A", "Day, week, month or schedule"), ("T", "Today"), ("J  K", "Next or previous"),
+        ]),
+        ShortcutGroup(name: "Writing", symbol: "pencil", palette: .amber, shortcuts: [
+            ("⌘B  ⌘I  ⌘U", "Bold, italic, underline"), ("⌘K", "Insert link"),
+        ]),
     ]
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Keyboard shortcuts").font(.pm(20))
+            HStack(spacing: 14) {
+                IconTile(symbol: "keyboard", palette: .blue, size: 42)
+                Text("Keyboard shortcuts")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 IconButton(symbol: "xmark", help: "Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            .padding(20)
+            .padding(.leading, 24)
+            .padding(.trailing, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 16)
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 22) {
-                    ForEach(groups, id: \.0) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(group.0).font(.pm(14, .semibold)).foregroundStyle(Theme.accent)
-                            ForEach(group.1, id: \.1) { key, action in
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(key).font(.system(size: 12.5, weight: .medium, design: .rounded)).frame(width: 110, alignment: .leading)
-                                    Text(action).font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
-                                    Spacer()
-                                }
-                            }
-                        }
+                // Two columns, each as tall as its own groups.
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(spacing: 16) {
+                        card(groups[0])
+                        card(groups[2])
+                    }
+                    VStack(spacing: 16) {
+                        card(groups[1])
+                        card(groups[3])
                     }
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
-                Text("Single-key shortcuts work when you aren’t typing, and can be turned off in Settings.")
-                    .font(.pm(11.5)).foregroundStyle(Theme.textTertiary).padding(.bottom, 20)
             }
         }
-        .frame(width: 720, height: 520)
+        // As tall as the groups, and no taller than the main window at its smallest.
+        .frame(width: 760, height: 600)
         .background(Theme.surface)
+    }
+
+    /// A group of shortcuts on its own card: its tile and name, then a key or keys beside what each does.
+    private func card(_ group: ShortcutGroup) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                IconTile(symbol: group.symbol, palette: group.palette, size: 22)
+                Text(group.name)
+                    .font(.pm(14, .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.bottom, 2)
+            ForEach(group.shortcuts, id: \.action) { shortcut in
+                HStack(spacing: 10) {
+                    keys(shortcut.keys).frame(width: 104, alignment: .leading)
+                    Text(shortcut.action).font(.pm(12.5)).foregroundStyle(Theme.textSecondary)
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.canvas))
+    }
+
+    /// Keys two spaces apart each get a cap, and "or" stays a word between them.
+    private func keys(_ text: String) -> some View {
+        let words = text.components(separatedBy: "  ").flatMap { $0.components(separatedBy: " or ").enumerated().flatMap { index, key in
+            index == 0 ? [key] : ["or", key]
+        } }
+        return HStack(spacing: 4) {
+            ForEach(Array(words.enumerated()), id: \.offset) { _, word in
+                if word == "or" {
+                    Text("or").font(.pm(12)).foregroundStyle(Theme.textSecondary)
+                } else {
+                    KeyCap(text: word)
+                }
+            }
+        }
+    }
+}
+
+/// A key on the keyboard, as the shortcuts sheet draws it: its symbol on a small raised cap, which reads at 10:1 or
+/// better on its card in light and dark.
+private struct KeyCap: View {
+    let text: String
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        Text(text)
+            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+            .foregroundStyle(Theme.textPrimary)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 20, minHeight: 20)
+            .background {
+                shape.fill(Theme.surface).shadow(color: .black.opacity(0.12), radius: 0.5, y: 1)
+                shape.strokeBorder(Theme.divider)
+            }
     }
 }

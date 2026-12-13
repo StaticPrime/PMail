@@ -10,7 +10,6 @@ struct JunkMailSettingsPane: View {
     @State private var tab = Tab.junk
     @State private var editsRule = false
     @State private var confirmsReset = false
-    @State private var learned = (junk: 0, good: 0)
 
     enum Tab { case junk, blocked }
 
@@ -36,16 +35,13 @@ struct JunkMailSettingsPane: View {
             Button("Reset", role: .destructive) {
                 Task {
                     await junk.filter.reset()
-                    await refreshLearned()
                     for session in app.accounts.sessions.values { await app.sync?.startLearning(session) }
-                    await refreshLearned()
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It forgets the junk and good mail it learned from, and starts again from each account’s inbox and spam folder.")
+            Text("It forgets the junk and good mail it learned from.")
         }
-        .task { await refreshLearned() }
         #if DEBUG
         // `-PMJunkTab blocked` shows the Blocked tab; `-PMJunkRule YES` opens Advanced.
         .onAppear {
@@ -72,15 +68,10 @@ struct JunkMailSettingsPane: View {
             Toggle("Mail from people in my contacts", isOn: $junk.policy.exemptsContacts)
             Toggle("Mail from people I’ve written to", isOn: $junk.policy.exemptsPreviousRecipients)
             Toggle("Mail addressed to me by my full name", isOn: $junk.policy.exemptsFullName)
-            if custom {
-                Text("Advanced has conditions of its own for this.").font(.pm(11.5)).foregroundStyle(.secondary)
-            }
         }
         .disabled(!filters || custom)
         Section {
             Toggle("Trust the junk marks mail servers put in messages", isOn: $junk.policy.trustsServerMarks)
-            Text("Some servers’ spam filters mark junk in a message’s headers instead of moving it. With this on, PMail takes their word for it.")
-                .font(.pm(11.5)).foregroundStyle(.secondary)
         }
         .disabled(!filters)
         Section {
@@ -92,16 +83,7 @@ struct JunkMailSettingsPane: View {
                     .disabled(!filters || !custom)
                     .help(custom ? "Set up what happens to junk mail" : "Choose “Do what’s set up under Advanced” to set it up")
             }
-            Text(learnedText).font(.pm(11.5)).foregroundStyle(.secondary)
         }
-    }
-
-    private var learnedText: String {
-        let start = "PMail learns what junk looks like from mail you report as spam and mail you mark Not Junk, starting from each account’s inbox and spam folder."
-        if learned.junk >= JunkFilter.minimumLearned, learned.good >= JunkFilter.minimumLearned {
-            return start + " It has learned from \(learned.junk) junk and \(learned.good) good messages."
-        }
-        return start + " It has learned from \(learned.junk) junk and \(learned.good) good messages so far, and judges new mail once it has \(JunkFilter.minimumLearned) of each."
     }
 
     @ViewBuilder private var blockedSections: some View {
@@ -117,13 +99,6 @@ struct JunkMailSettingsPane: View {
         }
         Section {
             Button("Manage Blocked Senders…") { SettingsWindowController.show(app, pane: .accounts) }
-            Text("Report spam offers to block the sender, or everything from their domain. Each account keeps its own list, in Accounts.")
-                .font(.pm(11.5)).foregroundStyle(.secondary)
         }
-    }
-
-    private func refreshLearned() async {
-        let counts = await junk.filter.learnedCounts()
-        learned = (counts.junk, counts.good)
     }
 }
