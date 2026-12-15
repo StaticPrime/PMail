@@ -91,7 +91,7 @@ struct CalDAVConflictTests {
         let server = Server(Self.copy(), etag: "\"v0\"")
         server.otherAppsVersion = (Self.copy(sequence: 1, day: 25, answeredFor: nil, answeredByEmail: false), "\"a1\"")
         let transport = serve(server)
-        try await CalDAVTests.service(transport).receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com")))
+        try await CalDAVTests.service(transport).receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com", sender: CalDAVTests.olivia)))
         let last = try #require(transport.sent("PUT", Self.path).last)
         #expect(DAVStub.header(last, "If-Match") == "\"a1\"" && DAVStub.header(last, "Schedule-Reply") == "F",
                 "made on the other app's copy, without the server answering for the owner")
@@ -105,7 +105,7 @@ struct CalDAVConflictTests {
         let server = Server(Self.copy(sequence: 1, day: 25, answeredFor: "20261124T150000Z", answeredByEmail: false), etag: "\"a1\"")
         let transport = serve(server)
         let service = try CalDAVTests.service(transport)
-        try await service.receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com")))
+        try await service.receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com", sender: CalDAVTests.olivia)))
         let saved = server.text.replacingOccurrences(of: "\r\n ", with: "")
         #expect(transport.sent("PUT", Self.path).count == 1 && saved.contains("PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:pug@icloud.com")
                 && !saved.contains("X-PMAIL-ANSWERED"), "the answer was for the old time")
@@ -113,7 +113,7 @@ struct CalDAVConflictTests {
         // Answered again for the 25th, the same email changes nothing.
         let answered = Server(Self.copy(sequence: 1, day: 25, answeredFor: "20261125T150000Z", answeredByEmail: false), etag: "\"a2\"")
         let quiet = serve(answered)
-        try await CalDAVTests.service(quiet).receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com")))
+        try await CalDAVTests.service(quiet).receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com", sender: CalDAVTests.olivia)))
         #expect(quiet.sent("PUT", Self.path).isEmpty)
     }
 
@@ -125,7 +125,7 @@ struct CalDAVConflictTests {
         _ = try await service.loadEvents(in: ["/123456/calendars/work/"], from: ICS.moment("2026-11-22 00:00"), to: ICS.moment("2026-11-29 00:00"))
         // Calendar takes the move in first, keeping the answer.
         (server.text, server.etag) = (Self.copy(sequence: 1, day: 25, answeredFor: nil, answeredByEmail: false), "\"a1\"")
-        try await service.receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com")))
+        try await service.receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com", sender: CalDAVTests.olivia)))
         let saved = server.text.replacingOccurrences(of: "\r\n ", with: "")
         #expect(saved.contains("DTSTART:20261125T150000Z") && saved.contains("PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:pug@icloud.com"),
                 "the answer PMail saw for the 24th waits again")
@@ -138,7 +138,7 @@ struct CalDAVConflictTests {
         // added a second time.
         let server = Server(Self.copy(), etag: "\"v0\"")
         let transport = serve(server, findsByUID: false)
-        try await CalDAVTests.service(transport).receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com")))
+        try await CalDAVTests.service(transport).receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com", sender: CalDAVTests.olivia)))
         let puts = transport.sent("PUT", "/123456/calendars/")
         #expect(puts.count == 1 && puts.first?.url?.path == Self.path && DAVStub.header(puts.first, "If-Match") == "\"v0\"")
         #expect(server.text.contains("DTSTART:20261125T150000Z") && server.text.contains("PARTSTAT=NEEDS-ACTION"))
@@ -153,7 +153,7 @@ struct CalDAVConflictTests {
         transport.on("REPORT", "/123456/calendars/work") { request in
             request.bodyText.contains("prop-filter name=\"UID\"") ? .status(403) : DAVStub.multistatus()
         }
-        try await service.receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com")))
+        try await service.receive(try #require(Invitation.read(Data(Self.moved.utf8), ownerEmail: "pug@me.com", sender: CalDAVTests.olivia)))
         #expect(transport.sent("GET", Self.path).count == 1 && transport.sent("PUT", "/123456/calendars/").count == 1)
         #expect(server.text.contains("DTSTART:20261125T150000Z"))
     }

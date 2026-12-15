@@ -119,6 +119,8 @@ struct CalDAVInvitationsByEmailTests {
                                      ownerEmail: "pug@me.com", transport: transport, timeZone: ICS.timeZone("America/New_York"), iCloud: true)
     }
 
+    private static let zoe = MailAddress(name: "Zoe", email: "zoe@example.com")
+
     private static let zoeSaysYes = ICS.calendar("""
     METHOD:REPLY
     BEGIN:VEVENT
@@ -156,7 +158,7 @@ struct CalDAVInvitationsByEmailTests {
         #expect(!server.text.contains("SCHEDULE-AGENT"), "iCloud invites them again")
         // A guest's emailed answer is iCloud's to take in.
         let saves = server.saves
-        try await service.receive(try #require(Invitation.read(Data(Self.zoeSaysYes.utf8), ownerEmail: "pug@me.com")))
+        try await service.receive(try #require(Invitation.read(Data(Self.zoeSaysYes.utf8), ownerEmail: "pug@me.com", sender: Self.zoe)))
         #expect(server.saves == saves)
     }
 
@@ -180,7 +182,7 @@ struct CalDAVInvitationsByEmailTests {
         #expect(cancellation.contains("METHOD:CANCEL") && cancellation.contains("ORGANIZER;CN=Pug:mailto:pug@me.com"))
 
         // Zoe's emailed answer goes on her line.
-        try await service.receive(try #require(Invitation.read(Data(Self.zoeSaysYes.utf8), ownerEmail: "pug@me.com")))
+        try await service.receive(try #require(Invitation.read(Data(Self.zoeSaysYes.utf8), ownerEmail: "pug@me.com", sender: Self.zoe)))
         #expect(server.saves == 2)
         #expect(server.text.range(of: "PARTSTAT=ACCEPTED[^\\r\\n]*mailto:zoe@example.com", options: .regularExpression) != nil, "Zoe said yes")
     }
@@ -248,7 +250,7 @@ struct CalDAVInvitationsByEmailTests {
         ATTENDEE;PARTSTAT=ACCEPTED:mailto:zoe@example.com
         END:VEVENT
         """)
-        try await service.receive(try #require(Invitation.read(Data(reply.utf8), ownerEmail: "pug@me.com")))
+        try await service.receive(try #require(Invitation.read(Data(reply.utf8), ownerEmail: "pug@me.com", sender: Self.zoe)))
         let unfolded = server.text.replacingOccurrences(of: "\r\n ", with: "")
         #expect(server.saves == 3 && unfolded.contains("PARTSTAT=ACCEPTED") && unfolded.contains("mailto:zoe@example.com"))
         #expect(unfolded.range(of: "PARTSTAT=ACCEPTED[^\\r\\n]*mailto:zoe@example.com", options: .regularExpression) != nil, "Zoe said yes")
@@ -257,7 +259,66 @@ struct CalDAVInvitationsByEmailTests {
         let invited = Server(schedules: true)
         let other = try CalDAVTests.service(serve(invited))
         _ = try await other.create(Self.meeting(), addingConference: false)
-        try await other.receive(try #require(Invitation.read(Data(reply.utf8), ownerEmail: "pug@me.com")))
+        try await other.receive(try #require(Invitation.read(Data(reply.utf8), ownerEmail: "pug@me.com", sender: Self.zoe)))
         #expect(invited.saves == 1, "left to the server")
+    }
+
+    /// A guest's answer counts only from that guest: another guest sending it, or an email from no one known, changes
+    /// nothing.
+    @Test func anAnswerCountsOnlyFromTheGuest() async throws {
+        let server = Server(schedules: false)
+        let service = try CalDAVTests.service(serve(server))
+        _ = try await service.create(Self.meeting(), addingConference: false)
+        let saves = server.saves
+        for sender in [MailAddress(email: "sam@example.com"), nil] {
+            try await service.receive(try #require(Invitation.read(Data(Self.zoeSaysYes.utf8), ownerEmail: "pug@me.com", sender: sender)))
+        }
+        let zoeSaidYes = "PARTSTAT=ACCEPTED[^\\r\\n]*mailto:zoe@example.com"
+        #expect(server.saves == saves && server.text.range(of: zoeSaidYes, options: .regularExpression) == nil, "Zoe's line is as it was")
+        try await service.receive(try #require(Invitation.read(Data(Self.zoeSaysYes.utf8), ownerEmail: "pug@me.com", sender: Self.zoe)))
+        #expect(server.saves == saves + 1 && server.text.range(of: zoeSaidYes, options: .regularExpression) != nil)
+    }
+
+    /// No email changes or cancels a meeting the owner organizes, whoever it names as its organizer: another guest, or
+    /// another of the owner's own addresses (iCloud's copy names the owner by the Apple Account's).
+    @Test func noEmailChangesTheOwnersMeeting() async throws {
+        let server = Server(schedules: false)
+        let transport = serve(server)
+        transport.on("DELETE", "/123456/calendars/work/") { _ in .status(204) }
+        server.text = ICS.calendar("""
+        BEGIN:VEVENT
+        UID:planning@example.com
+        SEQUENCE:0
+        DTSTAMP:20261123T120000Z
+        DTSTART:20261125T150000Z
+        DTEND:20261125T160000Z
+        SUMMARY:Planning
+        ORGANIZER;CN=Pug;EMAIL=pug@proton.example:/123456/principal/
+        ATTENDEE;CN=Pug;EMAIL=pug@proton.example;PARTSTAT=ACCEPTED;ROLE=CHAIR:/123456/principal/
+        ATTENDEE;CN=Zoe;PARTSTAT=NEEDS-ACTION;SCHEDULE-AGENT=CLIENT:mailto:zoe@example.com
+        END:VEVENT
+        """)
+        let original = server.text
+        let service = try iCloud(transport, appleAccount: "pug@proton.example")
+        for organizer in ["zoe@example.com", "pug@proton.example"] {
+            for method in ["REQUEST", "CANCEL"] {
+                let forged = ICS.calendar("""
+                METHOD:\(method)
+                BEGIN:VEVENT
+                UID:planning@example.com
+                SEQUENCE:5
+                DTSTAMP:20261124T120000Z
+                DTSTART:20261126T150000Z
+                DTEND:20261126T160000Z
+                SUMMARY:Moved
+                ORGANIZER:mailto:\(organizer)
+                ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:pug@me.com
+                \(method == "CANCEL" ? "STATUS:CANCELLED" : "STATUS:CONFIRMED")
+                END:VEVENT
+                """)
+                try await service.receive(try #require(Invitation.read(Data(forged.utf8), ownerEmail: "pug@me.com", sender: MailAddress(email: organizer))))
+            }
+        }
+        #expect(server.saves == 0 && transport.sent("DELETE", "/123456/calendars/").isEmpty && server.text == original)
     }
 }

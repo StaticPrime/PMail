@@ -271,6 +271,9 @@ import Testing
 
     // MARK: Invitations that come by email
 
+    /// The organizer of `invitation(…)`, who emails it.
+    static let olivia = MailAddress(name: "Olivia Chen", email: "olivia@gmail.example")
+
     static func invitation(uid: String, guest: String = "pug@icloud.com", sequence: Int = 0, method: String = "REQUEST") -> String {
         ICS.calendar("""
         METHOD:\(method)
@@ -335,12 +338,13 @@ import Testing
         // Not for the owner, or no newer than the calendar's copy: nothing's saved.
         let saves = transport.sent("PUT", "/123456/calendars/").count
         try await service.receive(try #require(Invitation.read(Data(Self.invitation(uid: "other@example.com", guest: "sam@example.com").utf8), ownerEmail: "pug@me.com")))
-        try await service.receive(try #require(Invitation.read(Data(Self.invitation(uid: "theirs@example.com").utf8), ownerEmail: "pug@me.com")))
+        try await service.receive(try #require(Invitation.read(Data(Self.invitation(uid: "theirs@example.com").utf8), ownerEmail: "pug@me.com",
+                                                               sender: Self.olivia)))
         #expect(transport.sent("PUT", "/123456/calendars/").count == saves)
 
         // A cancellation keeps PMail's copy, marked canceled.
         try await service.receive(try #require(Invitation.read(Data(Self.invitation(uid: "party@example.com", sequence: 1, method: "CANCEL").utf8),
-                                                               ownerEmail: "pug@me.com")))
+                                                               ownerEmail: "pug@me.com", sender: Self.olivia)))
         #expect(transport.sent("DELETE", "/123456/calendars/").isEmpty)
         #expect(transport.sent("PUT", "/123456/calendars/work/party").last?.bodyText.contains("STATUS:CANCELLED") == true)
     }
@@ -363,7 +367,7 @@ import Testing
             let moved = Self.invitation(uid: "test3@example.com", sequence: 1)
                 .replacingOccurrences(of: "DTSTART:20261124T150000Z", with: "DTSTART:20261125T150000Z")
                 .replacingOccurrences(of: "DTEND:20261124T160000Z", with: "DTEND:20261125T160000Z")
-            try await Self.service(transport).receive(try #require(Invitation.read(Data(moved.utf8), ownerEmail: "pug@me.com")))
+            try await Self.service(transport).receive(try #require(Invitation.read(Data(moved.utf8), ownerEmail: "pug@me.com", sender: Self.olivia)))
             let changed = try #require(transport.sent("PUT", "/123456/calendars/work/apple-made.ics").first)
             #expect(DAVStub.header(changed, "Schedule-Reply") == "F" && DAVStub.header(changed, "If-Match") == "\"a1\"")
             #expect(changed.bodyText.contains("DTSTART:20261125T150000Z") && changed.bodyText.contains("PARTSTAT=NEEDS-ACTION"))
@@ -377,5 +381,34 @@ import Testing
                 #expect(transport.sent("DELETE", "/123456/calendars/").isEmpty)
             }
         }
+    }
+
+    /// Only the organizer's own email changes or cancels the calendar's copy of their invitation: someone else who has
+    /// its UID (every guest does), naming the organizer or themselves, changes nothing, and nor does an email from no
+    /// one known.
+    @Test func onlyTheOrganizerChangesTheCalendarsCopy() async throws {
+        let transport = Self.iCloudLikeServer()
+        let stored = Self.invitation(uid: "test3@example.com").replacingOccurrences(of: "METHOD:REQUEST\r\n", with: "")
+        transport.on("REPORT", "/123456/calendars/work") { _ in
+            DAVStub.multistatus(DAVStub.response("/123456/calendars/work/apple-made.ics", DAVStub.calendarData(stored, etag: "\"a1\"")))
+        }
+        transport.on("PUT", "/123456/calendars/work/") { _ in DAVStub.saved(etag: "\"a2\"", status: 204) }
+        transport.on("DELETE", "/123456/calendars/work/") { _ in .status(204) }
+        let service = try Self.service(transport)
+        let moved = Self.invitation(uid: "test3@example.com", sequence: 1)
+            .replacingOccurrences(of: "DTSTART:20261124T150000Z", with: "DTSTART:20261125T150000Z")
+            .replacingOccurrences(of: "DTEND:20261124T160000Z", with: "DTEND:20261125T160000Z")
+        let samsOwn = moved.replacingOccurrences(of: "mailto:olivia@gmail.example", with: "mailto:sam@example.com")
+        let canceled = Self.invitation(uid: "test3@example.com", sequence: 1, method: "CANCEL")
+        let sam = MailAddress(email: "sam@example.com")
+        let forgeries: [(String, MailAddress?)] = [(moved, sam), (moved, nil), (samsOwn, sam), (canceled, sam), (canceled, nil)]
+        for (text, sender) in forgeries {
+            try await service.receive(try #require(Invitation.read(Data(text.utf8), ownerEmail: "pug@me.com", sender: sender)))
+        }
+        #expect(transport.sent("PUT", "/123456/calendars/").isEmpty && transport.sent("DELETE", "/123456/calendars/").isEmpty)
+
+        try await service.receive(try #require(Invitation.read(Data(moved.utf8), ownerEmail: "pug@me.com", sender: Self.olivia)))
+        let changed = try #require(transport.sent("PUT", "/123456/calendars/work/apple-made.ics").first, "Olivia's own change goes in")
+        #expect(changed.bodyText.contains("DTSTART:20261125T150000Z"))
     }
 }

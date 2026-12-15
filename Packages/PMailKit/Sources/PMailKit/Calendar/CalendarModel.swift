@@ -538,7 +538,9 @@ public protocol CalendarService: AnyObject, Sendable {
 
     /// Takes in an invitation that came by email, when the owner is one of its guests: a REQUEST adds its event,
     /// waiting for an answer (or updates it, whatever changed), a CANCEL marks it canceled, and a REPLY puts a guest's
-    /// answer on an event of the owner's. `invitationText(for:method: .reply…)` then gives the answer to email, where PMail sends it.
+    /// answer on an event of the owner's. An event already on the calendar changes only by its organizer's email (the
+    /// invitation's `sender`), never one the owner organizes, and an answer counts only from the guest's own.
+    /// `invitationText(for:method: .reply…)` then gives the answer to email, where PMail sends it.
     func receive(_ invitation: Invitation) async throws
 
     /// Takes back an invitation whose email turned out to be spam: the event PMail put on the calendar for it goes,

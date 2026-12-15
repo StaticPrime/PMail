@@ -133,21 +133,27 @@ public actor LocalCalendarService: CalendarService {
             guard InvitationText.hasGuest(ownerEmail, in: incoming) else { return }
             incoming.removeProperties("METHOD")
             if let stored {
-                // Only a newer version changes it; its time moving asks again, else the answer given stays.
-                guard InvitationText.isNewer(incoming, than: stored) else { return }
+                // Only a newer version from its organizer changes it; its time moving asks again, else the answer
+                // given stays.
+                guard InvitationText.mayChange(stored, by: invitation, owner: ownerEmail),
+                      InvitationText.isNewer(incoming, than: stored) else { return }
                 let answer = reader(stored).firstEvent(calendarID: Self.calendarID, href: nil, etag: nil)?.myResponse
                 InvitationText.carryAnswer(of: ownerEmail, from: stored, into: &incoming, answer: answer)
             }
             InvitationText.noteVersion(&incoming)
             _ = try store.write(Data(incoming.serialized.utf8), to: name)
         case .cancel:
-            // Kept, marked canceled (the whole event, or the times it names), until the owner deletes it.
-            guard var calendar = stored, !organizesIt(calendar), let cancellation = InvitationText.vcalendar(invitation.text),
+            // Kept, marked canceled (the whole event, or the times it names), until the owner deletes it. Only its
+            // organizer calls it off, and never one of the owner's own meetings.
+            guard var calendar = stored, InvitationText.mayChange(calendar, by: invitation, owner: ownerEmail),
+                  let cancellation = InvitationText.vcalendar(invitation.text),
                   InvitationText.sequence(of: cancellation) >= InvitationText.sequence(of: calendar) else { return }
             InvitationText.markCanceled(&calendar, by: cancellation)
             _ = try store.write(Data(calendar.serialized.utf8), to: name)
         case .reply:
-            guard var calendar = stored, organizesIt(calendar), let replier = invitation.replier else { return }
+            // Only the guest's own email gives their answer.
+            guard var calendar = stored, organizesIt(calendar), let replier = invitation.replier,
+                  InvitationText.isFromReplier(invitation) else { return }
             guard InvitationText.setAnswer(replier.response, of: replier.address.email, in: &calendar) else { return }
             _ = try store.write(Data(calendar.serialized.utf8), to: name)
         case .other:

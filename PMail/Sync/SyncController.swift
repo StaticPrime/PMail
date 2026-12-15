@@ -236,7 +236,7 @@ final class SyncController {
                 let data: Data?
                 if let inline = file.data { data = inline } else { data = try? await mail.loadAttachment(file, in: summary) }
                 guard let data, await HealthyPaws.shared.isClean(data, name: file.filename),
-                      let invitation = Invitation.read(data, ownerEmail: session.account.email) else { continue }
+                      let invitation = Invitation.read(data, ownerEmail: session.account.email, sender: summary.from) else { continue }
                 if (try? await session.services.calendar.receive(invitation)) != nil { changed = true }
                 break
             }

@@ -69,7 +69,7 @@ struct InvitationTests {
         let organizer = calendar(temporaryFolder(), owner: "alex@example.com")
         let made = try await organizer.create(meeting(guests: [Self.me, Self.sam]), addingConference: false)
         let request = try #require(try await organizer.invitationText(for: made, method: .request, attendees: nil))
-        let invitation = try #require(Invitation.read(Data(request.utf8), ownerEmail: "me@example.com"))
+        let invitation = try #require(Invitation.read(Data(request.utf8), ownerEmail: "me@example.com", sender: Self.alex))
 
         let mine = calendar(folder)
         try await mine.receive(invitation)
@@ -91,14 +91,14 @@ struct InvitationTests {
         moved.end = ICS.moment("2026-11-25 16:00")
         let movedEvent = try await organizer.update(moved, scope: .allEvents, addingConference: false)
         let change = try #require(Invitation.read(Data((try await organizer.invitationText(for: movedEvent, method: .request, attendees: nil) ?? "").utf8),
-                                                  ownerEmail: "me@example.com"))
+                                                  ownerEmail: "me@example.com", sender: Self.alex))
         try await mine.receive(change)
         let asked = try await week(mine)
         #expect(asked.first?.start == ICS.moment("2026-11-25 15:00") && asked.first?.myResponse == .needsAction)
         try await mine.receive(invitation)
         #expect(try await week(mine).first?.start == ICS.moment("2026-11-25 15:00"), "an older version changes nothing")
         let cancellation = try #require(Invitation.read(Data((try await organizer.invitationText(for: movedEvent, method: .cancel, attendees: nil) ?? "").utf8),
-                                                        ownerEmail: "me@example.com"))
+                                                        ownerEmail: "me@example.com", sender: Self.alex))
         try await mine.receive(cancellation)
         let canceled = try await week(mine)
         #expect(canceled.count == 1 && canceled.first?.status == .cancelled, "a cancellation keeps the event, marked canceled")
@@ -135,8 +135,8 @@ struct InvitationTests {
         END:VEVENT
         """)
         let mine = calendar(folder)
-        try await mine.receive(try #require(Invitation.read(Data(series.utf8), ownerEmail: "me@example.com")))
-        try await mine.receive(try #require(Invitation.read(Data(oneTime.utf8), ownerEmail: "me@example.com")))
+        try await mine.receive(try #require(Invitation.read(Data(series.utf8), ownerEmail: "me@example.com", sender: Self.alex)))
+        try await mine.receive(try #require(Invitation.read(Data(oneTime.utf8), ownerEmail: "me@example.com", sender: Self.alex)))
         let times = try await week(mine)
         #expect(times.count == 5)
         #expect(times.filter { $0.status == .cancelled }.map(\.start) == [ICS.moment("2026-11-25 15:00")])
@@ -150,7 +150,7 @@ struct InvitationTests {
         let made = try await mine.create(meeting(guests: [Self.alex, Self.sam]), addingConference: false)
         let request = try #require(try await mine.invitationText(for: made, method: .request, attendees: nil))
         let replyText = try #require(InvitationText.reply(to: request, from: Self.alex, response: .tentative))
-        let reply = try #require(Invitation.read(Data(replyText.utf8), ownerEmail: "me@example.com"))
+        let reply = try #require(Invitation.read(Data(replyText.utf8), ownerEmail: "me@example.com", sender: Self.alex))
         #expect(reply.method == .reply && reply.replier?.address.email == "alex@example.com" && reply.replier?.response == .tentative)
         try await mine.receive(reply)
         let answers = try await week(mine).first?.attendees.map { "\($0.address.email)=\($0.response)" }
@@ -230,7 +230,7 @@ struct InvitationTests {
             ORGANIZER:mailto:jason@gmail.example
             ATTENDEE;PARTSTAT=\(myAnswer):mailto:me@example.com
             END:VEVENT
-            """).utf8), ownerEmail: "me@example.com")
+            """).utf8), ownerEmail: "me@example.com", sender: MailAddress(email: "jason@gmail.example"))
         }
         let mine = calendar(folder)
         try await mine.receive(try #require(version(0, day: 24, stamp: "20261122T100000Z", myAnswer: "NEEDS-ACTION")))
@@ -248,5 +248,90 @@ struct InvitationTests {
 
         try await mine.receive(try #require(version(0, day: 24, stamp: "20261122T100000Z", myAnswer: "NEEDS-ACTION")))
         #expect(try await week(mine).first?.start == WebFixtures.date("2026-11-25T02:00:00Z"), "an older one changes nothing")
+    }
+
+    /// Only the organizer's own email changes or calls off an invitation already on the calendar: another guest who has
+    /// its UID (every guest does), naming the organizer or themselves, changes nothing, and nor does an email from no
+    /// one known.
+    @Test func onlyTheOrganizerChangesAnInvitation() async throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let organizer = calendar(temporaryFolder(), owner: "alex@example.com")
+        let made = try await organizer.create(meeting(guests: [Self.me, Self.sam]), addingConference: false)
+        let request = try #require(try await organizer.invitationText(for: made, method: .request, attendees: nil))
+        let mine = calendar(folder)
+        try await mine.receive(try #require(Invitation.read(Data(request.utf8), ownerEmail: "me@example.com", sender: Self.alex)))
+
+        var moved = made
+        moved.start = ICS.moment("2026-11-25 15:00")
+        moved.end = ICS.moment("2026-11-25 16:00")
+        let movedEvent = try await organizer.update(moved, scope: .allEvents, addingConference: false)
+        let change = try #require(try await organizer.invitationText(for: movedEvent, method: .request, attendees: nil))
+        let samsOwn = change.replacingOccurrences(of: "mailto:alex@example.com", with: "mailto:sam@example.com")
+        #expect(Invitation.read(Data(samsOwn.utf8), ownerEmail: "me@example.com")?.organizer?.email == "sam@example.com")
+        let cancellation = try #require(try await organizer.invitationText(for: movedEvent, method: .cancel, attendees: nil))
+        let forgeries: [(String, MailAddress?)] = [(change, Self.sam), (change, nil), (samsOwn, Self.sam), (cancellation, Self.sam), (cancellation, nil)]
+        for (text, sender) in forgeries {
+            try await mine.receive(try #require(Invitation.read(Data(text.utf8), ownerEmail: "me@example.com", sender: sender)))
+        }
+        let unchanged = try await week(mine)
+        #expect(unchanged.count == 1 && unchanged.first?.start == ICS.moment("2026-11-24 15:00") && unchanged.first?.status != .cancelled)
+        #expect(unchanged.first?.organizer?.email == "alex@example.com")
+
+        // From Alex, the same change goes in, and so does the cancellation.
+        try await mine.receive(try #require(Invitation.read(Data(change.utf8), ownerEmail: "me@example.com", sender: Self.alex)))
+        #expect(try await week(mine).first?.start == ICS.moment("2026-11-25 15:00"))
+        try await mine.receive(try #require(Invitation.read(Data(cancellation.utf8), ownerEmail: "me@example.com", sender: Self.alex)))
+        #expect(try await week(mine).first?.status == .cancelled)
+    }
+
+    /// No email changes or calls off a meeting the owner organizes, whoever it names as its organizer.
+    @Test func noEmailChangesTheOwnersMeeting() async throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mine = calendar(folder)
+        let made = try await mine.create(meeting(guests: [Self.alex, Self.sam]), addingConference: false)
+        let uid = try #require(made.uid)
+        for organizer in ["alex@example.com", "me@example.com"] {
+            for method in ["REQUEST", "CANCEL"] {
+                let forged = ICS.calendar("""
+                METHOD:\(method)
+                BEGIN:VEVENT
+                UID:\(uid)
+                SEQUENCE:5
+                DTSTAMP:20261123T120000Z
+                DTSTART:20261126T150000Z
+                DTEND:20261126T160000Z
+                SUMMARY:Moved
+                ORGANIZER:mailto:\(organizer)
+                ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@example.com
+                \(method == "CANCEL" ? "STATUS:CANCELLED" : "STATUS:CONFIRMED")
+                END:VEVENT
+                """)
+                try await mine.receive(try #require(Invitation.read(Data(forged.utf8), ownerEmail: "me@example.com", sender: MailAddress(email: organizer))))
+            }
+        }
+        let kept = try await week(mine)
+        #expect(kept.count == 1 && kept.first?.title == "Roadmap" && kept.first?.start == ICS.moment("2026-11-24 15:00") && kept.first?.status != .cancelled)
+    }
+
+    /// A guest's answer counts only from that guest: another guest sending it, or an email from no one known, changes
+    /// nothing.
+    @Test func anAnswerCountsOnlyFromTheGuest() async throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mine = calendar(folder)
+        let made = try await mine.create(meeting(guests: [Self.alex, Self.sam]), addingConference: false)
+        let request = try #require(try await mine.invitationText(for: made, method: .request, attendees: nil))
+        let samDeclines = try #require(InvitationText.reply(to: request, from: Self.sam, response: .declined))
+        for sender in [Self.alex, nil] {
+            try await mine.receive(try #require(Invitation.read(Data(samDeclines.utf8), ownerEmail: "me@example.com", sender: sender)))
+        }
+        func samsAnswer() async throws -> AttendeeResponse? {
+            try await week(mine).first?.attendees.first { $0.address.email == "sam@example.com" }?.response
+        }
+        #expect(try await samsAnswer() == .needsAction)
+        try await mine.receive(try #require(Invitation.read(Data(samDeclines.utf8), ownerEmail: "me@example.com", sender: Self.sam)))
+        #expect(try await samsAnswer() == .declined)
     }
 }

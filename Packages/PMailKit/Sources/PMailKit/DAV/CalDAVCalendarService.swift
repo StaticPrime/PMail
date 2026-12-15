@@ -695,9 +695,10 @@ public actor CalDAVCalendarService: CalendarService {
 
     /// Takes in an invitation that came by email, when the owner is one of its guests. A new one goes on the main
     /// calendar, waiting for an answer, marked as answered by email (so the server doesn't answer too). A newer
-    /// version updates the calendar's copy, whoever put it there (PMail, the server, another app), its time moving
-    /// asking again; a cancellation marks it canceled. Another app may be taking in the same email (Calendar on a Mac,
-    /// say) and change the copy meanwhile: then PMail goes on from the copy as it is now.
+    /// version from the copy's organizer updates the calendar's copy, whoever put it there (PMail, the server, another
+    /// app), its time moving asking again; a cancellation from them marks it canceled. No email changes the owner's own
+    /// meetings. Another app may be taking in the same email (Calendar on a Mac, say) and change the copy meanwhile:
+    /// then PMail goes on from the copy as it is now.
     public func receive(_ invitation: Invitation) async throws {
         if invitation.method == .reply { return try await takeAnswer(invitation) }
         guard invitation.method == .request || invitation.method == .cancel,
@@ -770,6 +771,7 @@ public actor CalDAVCalendarService: CalendarService {
                 pathsByUID[invitation.uid] = url.path(percentEncoded: true)
                 return
             }
+            guard await mayChange(found.calendar, by: invitation) else { return }
             if InvitationText.isNewer(incoming, than: found.calendar) {
                 var newer = incoming
                 InvitationText.carryAnswer(of: ownerEmail, from: found.calendar, into: &newer, answer: answer(in: found.calendar))
@@ -789,7 +791,7 @@ public actor CalDAVCalendarService: CalendarService {
             }
             if outlived { try await update(found, to: calendar) }
         case .cancel:
-            guard var calendar = found?.calendar, let found,
+            guard var calendar = found?.calendar, let found, await mayChange(calendar, by: invitation),
                   InvitationText.sequence(of: incoming) >= InvitationText.sequence(of: calendar) else { return }
             InvitationText.markCanceled(&calendar, by: incoming)
             try await update(found, to: calendar)
@@ -798,10 +800,18 @@ public actor CalDAVCalendarService: CalendarService {
         }
     }
 
-    /// A guest's answer to a meeting the owner organizes, by email: shown on their line, for a guest PMail invites by
-    /// email (the server takes in the others' answers itself).
+    /// Whether an emailed change or cancellation may change the calendar's copy: its organizer's own, from their
+    /// address, and never for one of the owner's meetings, however iCloud names the owner.
+    private func mayChange(_ calendar: ICalendarComponent, by invitation: Invitation) async -> Bool {
+        var known = calendar
+        if isICloud { Self.recognizeOwner(in: &known, owner: ownerEmail, identity: await ownerIdentity()) }
+        return InvitationText.mayChange(known, by: invitation, owner: ownerEmail)
+    }
+
+    /// A guest's answer to a meeting the owner organizes, by email from that guest: shown on their line, for a guest
+    /// PMail invites by email (the server takes in the others' answers itself).
     private func takeAnswer(_ reply: Invitation) async throws {
-        guard let guest = reply.replier else { return }
+        guard let guest = reply.replier, InvitationText.isFromReplier(reply) else { return }
         var attempt = 0
         while true {
             guard let found = try await resource(withUID: reply.uid, near: reply.event.start) else { return }

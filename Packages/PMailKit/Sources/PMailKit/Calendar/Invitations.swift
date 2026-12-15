@@ -23,6 +23,9 @@ public struct Invitation: Sendable, Hashable {
     public var replier: Attendee?
     /// The iCalendar text as it came.
     public var text: String
+    /// Who the email came from (its From), when known: only the organizer's own email changes an event already on the
+    /// calendar, and only a guest's own email gives their answer (RFC 6047 §3).
+    public var sender: MailAddress? = nil
 
     /// Whether a file is an invitation's: a text/calendar or application/ics part, or a .ics file.
     public static func isCalendarFile(mimeType: String, filename: String) -> Bool {
@@ -30,8 +33,9 @@ public struct Invitation: Sendable, Hashable {
         return type.hasPrefix("text/calendar") || type.hasPrefix("application/ics") || filename.lowercased().hasSuffix(".ics")
     }
 
-    /// Reads an invitation from an iCalendar file. `ownerEmail` is the account's address, for its own answer.
-    public static func read(_ data: Data, ownerEmail: String, timeZone: TimeZone = .current) -> Invitation? {
+    /// Reads an invitation from an iCalendar file. `ownerEmail` is the account's address, for its own answer; `sender`
+    /// is who the email came from, without which it changes nothing already on the calendar.
+    public static func read(_ data: Data, ownerEmail: String, sender: MailAddress? = nil, timeZone: TimeZone = .current) -> Invitation? {
         let text = String(decoding: data, as: UTF8.self)
         guard var calendar = ICalendarComponent.parse(text).first(where: { $0.name == "VCALENDAR" }) else { return nil }
         // A cancellation of one time may name only that time (RECURRENCE-ID), not when it starts.
@@ -59,7 +63,8 @@ public struct Invitation: Sendable, Hashable {
         let replier = method == .reply
             ? main.properties("ATTENDEE").first.flatMap { ICalendarEventProperties.attendee(from: $0, organizer: organizer) } : nil
         let sequence = main.property("SEQUENCE").flatMap { Int($0.value.trimmingCharacters(in: .whitespaces)) } ?? 0
-        return Invitation(method: method, event: event, uid: uid, sequence: sequence, organizer: organizer, replier: replier, text: text)
+        return Invitation(method: method, event: event, uid: uid, sequence: sequence, organizer: organizer, replier: replier, text: text,
+                          sender: sender)
     }
 }
 
@@ -189,6 +194,22 @@ public enum InvitationText {
                 return (line.parameter("PARTSTAT")?.uppercased() ?? "NEEDS-ACTION") == "NEEDS-ACTION"
             }
         }
+    }
+
+    /// Whether an emailed change or cancellation may change a copy already on the calendar: only its organizer's own,
+    /// naming the organizer the copy has and sent from their address, for a meeting someone else organizes. Anyone can
+    /// email an invitation with a meeting's UID (every guest has it), naming whoever they like as its organizer.
+    static func mayChange(_ stored: ICalendarComponent, by invitation: Invitation, owner: String) -> Bool {
+        guard let organizer = organizer(of: stored), !ICalendarEventProperties.isSameMailbox(organizer.email, owner),
+              let named = invitation.organizer, ICalendarEventProperties.isSameMailbox(named.email, organizer.email),
+              let sender = invitation.sender else { return false }
+        return ICalendarEventProperties.isSameMailbox(sender.email, organizer.email)
+    }
+
+    /// Whether an emailed answer comes from the guest it answers for.
+    static func isFromReplier(_ invitation: Invitation) -> Bool {
+        guard let replier = invitation.replier, let sender = invitation.sender else { return false }
+        return ICalendarEventProperties.isSameMailbox(sender.email, replier.address.email)
     }
 
     /// Whether an address is one of the calendar's guests (not its organizer).
