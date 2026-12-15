@@ -94,6 +94,9 @@ final class MailViewModel {
     @ObservationIgnored private var waitingForNetwork: [PendingAction] = []
     /// Seconds an archive, delete or move waits before reaching the server, so Undo can stop it.
     @ObservationIgnored var undoDelay: TimeInterval = 6
+    /// What each action filed away does to the inbox's unread count, by the action's ID: shown in the count at once,
+    /// while it waits out Undo, is on its way or waits for the network, and taken back if it's undone or fails.
+    @ObservationIgnored private var inboxUnreadChanges: [UUID: Int] = [:]
 
     init(account: Account, service: any MailService, storage: AccountStorage, defaults: UserDefaults = .standard) {
         self.account = account
@@ -223,9 +226,14 @@ final class MailViewModel {
     var showsLocalFolder: Bool { Self.isLocal(selectedFolderID) && activeSearch == nil }
 
     /// The service's folders, with PMail's own: Snoozed (where snoozing works), and Scheduled and Outbox when
-    /// anything is waiting in them.
+    /// anything is waiting in them. The inbox's unread count already has what's being filed away from it, or moved into
+    /// it, but hasn't reached the server.
     private func rebuildFolders() {
         var all = serviceFolders.filter { $0.role != .snoozed && $0.role != .scheduled && $0.role != .outbox }
+        let unreadChange = inboxUnreadChanges.values.reduce(0, +)
+        if unreadChange != 0, let inbox = all.firstIndex(where: { $0.role == .inbox }) {
+            all[inbox].unreadCount = max(0, all[inbox].unreadCount + unreadChange)
+        }
         if capabilities.canArchive {
             all.append(MailFolder(id: Snooze.folderID, name: "Snoozed", role: .snoozed, totalCount: snoozeCount))
         }
@@ -426,7 +434,9 @@ final class MailViewModel {
             for item in waiting {
                 do {
                     try await carryOut(item)
+                    settleInboxUnread(item.id, reachedServer: true)
                 } catch {
+                    settleInboxUnread(item.id, reachedServer: false)
                     app?.report(error, doing: "That change")
                 }
             }
@@ -974,6 +984,7 @@ final class MailViewModel {
         let snapshot = conversations
         let total = totalCount
         let wasOpen = openConversation
+        let unreadChange = inboxUnreadChange(action, on: messages, listed: snapshot, open: wasOpen)
         let leaves = alwaysLeaves || leavesList(action)
         if leaves {
             let inDrafts = showsDrafts
@@ -1021,10 +1032,37 @@ final class MailViewModel {
             await self?.commit(id)
         }
         pending[id] = item
+        // The inbox's unread count follows at once, rather than once the change reaches the server.
+        if unreadChange != 0 {
+            inboxUnreadChanges[id] = unreadChange
+            rebuildFolders()
+        }
         app?.show(note ?? text, actionTitle: undoable ? "Undo" : nil, duration: undoable ? undoDelay : 4,
                   action: undoable ? { [weak self] in self?.undo(id) } : nil)
         // With the mail on this Mac, the next conversations move up at once to fill the page.
         if leaves, capabilities.listsFromLocalCopy { reloadListQuietly() }
+    }
+
+    /// What filing messages away does to the inbox's unread count, judged from all that's known of their conversations.
+    private func inboxUnreadChange(_ action: MailAction, on messages: [MessageSummary], listed: [Conversation], open: Conversation?) -> Int {
+        let ids = Set(messages.map(\.id))
+        var touched: [String: [MessageSummary]] = [:]
+        for conversation in listed where conversation.messages.contains(where: { ids.contains($0.id) }) {
+            touched[conversation.id] = conversation.messages
+        }
+        if let open, open.messages.contains(where: { ids.contains($0.id) }) { touched[open.id] = open.messages }
+        return InboxUnread.change(of: action, on: messages, in: Array(touched.values), folders: serviceFolders,
+                                  listedIn: selectedFolderID, countsConversations: capabilities.countsUnreadConversations)
+    }
+
+    /// An action is done with: once it has reached the server, its change stays in the inbox's count until the count is
+    /// loaded again (which then has it); one undone or refused gives the count back.
+    private func settleInboxUnread(_ id: UUID, reachedServer: Bool) {
+        guard let change = inboxUnreadChanges.removeValue(forKey: id) else { return }
+        if reachedServer, let inbox = serviceFolders.firstIndex(where: { $0.role == .inbox }) {
+            serviceFolders[inbox].unreadCount = max(0, serviceFolders[inbox].unreadCount + change)
+        }
+        rebuildFolders()
     }
 
     /// Sends a waiting action to the server; offline, it waits for the network.
@@ -1034,6 +1072,7 @@ final class MailViewModel {
         defer { committing[id] = nil }
         do {
             try await carryOut(item)
+            settleInboxUnread(id, reachedServer: true)
             if item.discardsDrafts {
                 draftsChanged()
                 // The server's copies that drafts kept on this Mac were to replace go now, when it can be reached.
@@ -1046,6 +1085,7 @@ final class MailViewModel {
             connectionTrouble = true
             app?.show("You’re offline. That change will be made when PMail can reach the server again.")
         } catch {
+            settleInboxUnread(id, reachedServer: false)
             app?.report(error, doing: "That change")
             loadList()
         }
@@ -1055,6 +1095,7 @@ final class MailViewModel {
     func undo(_ id: UUID) {
         guard let item = pending.removeValue(forKey: id) else { return }
         item.task?.cancel()
+        settleInboxUnread(id, reachedServer: false)
         item.onUndo?()
         if item.listKey == listKey {
             conversations = item.snapshot
@@ -1072,9 +1113,11 @@ final class MailViewModel {
             Task {
                 do {
                     try await carryOut(item)
+                    settleInboxUnread(item.id, reachedServer: true)
                 } catch where Self.isConnectionProblem(error) {
                     waitingForNetwork.append(item)
                 } catch {
+                    settleInboxUnread(item.id, reachedServer: false)
                     app?.report(error, doing: "That change")
                 }
             }
@@ -1088,7 +1131,8 @@ final class MailViewModel {
         waitingForNetwork.removeAll()
         for item in items {
             item.task?.cancel()
-            try? await carryOut(item)
+            let reached = (try? await carryOut(item)) != nil
+            settleInboxUnread(item.id, reachedServer: reached)
         }
     }
 

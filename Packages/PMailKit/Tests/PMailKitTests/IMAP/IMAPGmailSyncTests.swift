@@ -131,7 +131,7 @@ import Testing
         firstSync(&session)
         let stream = ScriptedByteStream(greeting: Script.greeting(Self.capabilities), script: session.steps)
         let mail = service([stream], folder: folder)
-        #expect(mail.capabilities.listsFromLocalCopy)
+        #expect(mail.capabilities.listsFromLocalCopy && mail.capabilities.countsUnreadConversations)
         try await mail.syncGmail()
         #expect(stream.mismatches.isEmpty && stream.isFinished)
 

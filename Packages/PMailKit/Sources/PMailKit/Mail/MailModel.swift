@@ -452,10 +452,13 @@ public struct MailCapabilities: Sendable, Hashable {
     /// Lists come from a copy of the mail kept on this Mac, which downloads and catches up in the background
     /// (`startDownloading`), rather than from the server.
     public var listsFromLocalCopy: Bool
+    /// Unread counts count conversations, the way Gmail does, rather than messages.
+    public var countsUnreadConversations: Bool
 
     public init(usesLabels: Bool = false, canStar: Bool = true, canMarkImportant: Bool = false, hasInboxTabs: Bool = false,
                 searchesOnServer: Bool = true, canArchive: Bool = true, supportsDrafts: Bool = true, canMove: Bool = true,
-                canLabel: Bool = false, canEditLabels: Bool = false, syncsSignature: Bool = false, listsFromLocalCopy: Bool = false) {
+                canLabel: Bool = false, canEditLabels: Bool = false, syncsSignature: Bool = false, listsFromLocalCopy: Bool = false,
+                countsUnreadConversations: Bool = false) {
         self.usesLabels = usesLabels
         self.canStar = canStar
         self.canMarkImportant = canMarkImportant
@@ -468,5 +471,6 @@ public struct MailCapabilities: Sendable, Hashable {
         self.canEditLabels = canEditLabels
         self.syncsSignature = syncsSignature
         self.listsFromLocalCopy = listsFromLocalCopy
+        self.countsUnreadConversations = countsUnreadConversations
     }
 }

@@ -141,7 +141,8 @@ public actor IMAPMailService: MailService {
         if isGmail {
             return MailCapabilities(usesLabels: true, canStar: true, canMarkImportant: true, hasInboxTabs: true, searchesOnServer: true,
                                     canArchive: true, supportsDrafts: true, canMove: true, canLabel: true,
-                                    canEditLabels: gmailAPI != nil, syncsSignature: gmailAPI != nil, listsFromLocalCopy: gmailStore != nil)
+                                    canEditLabels: gmailAPI != nil, syncsSignature: gmailAPI != nil, listsFromLocalCopy: gmailStore != nil,
+                                    countsUnreadConversations: gmailStore != nil)
         }
         return MailCapabilities(usesLabels: false, canStar: true, canMarkImportant: false, hasInboxTabs: sorter != nil, searchesOnServer: true,
                                 canArchive: true, supportsDrafts: true, canMove: true, canLabel: labelBook != nil,

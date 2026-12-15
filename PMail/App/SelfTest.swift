@@ -300,24 +300,38 @@ enum SelfTest {
         }
 
         // MARK: Archiving, with and without Undo
+        // The inbox's unread count before archiving Grandma's unread message, and whether its folders were loaded again.
+        let inboxUnread = Recorded<Int>()
+        let foldersReloaded = Recorded<Bool>()
         step {
             mail.undoDelay = 30
             guard let target = mail.conversations.first(where: { $0.subject == "Thanksgiving pie plans 🥧" }) else {
                 return check(false, "Grandma's message is listed")
             }
             let before = mail.conversations.count
+            let unread = mail.unreadInbox
+            inboxUnread.values = [unread]
             mail.perform(.archive, on: [target])
             check(mail.conversations.count == before - 1 && !mail.conversations.contains { $0.id == target.id }, "archiving takes a conversation out of the inbox at once")
+            check(target.messages.contains(where: \.isUnread) && mail.unreadInbox == unread - 1,
+                  "and its unread message comes off the inbox's count at once, not once it reaches the server", "\(unread), then \(mail.unreadInbox)")
             check(app.toast?.text == "Conversation archived." && app.toast?.actionTitle == "Undo", "and offers Undo", app.toast?.text ?? "no note")
-            // New mail can load the list again while Undo is offered, when the server still has it in the inbox.
+            // New mail can load the list and the counts again while Undo is offered, when the server still has it in the inbox.
             mail.loadList()
-            wait("the inbox to load again") { !mail.isLoadingList }
+            Task {
+                await mail.loadFolders(thenList: false)
+                foldersReloaded.values.append(true)
+            }
+            wait("the inbox and its count to load again") { !mail.isLoadingList && !foldersReloaded.values.isEmpty }
         }
         step {
             check(!mail.conversations.contains { $0.subject == "Thanksgiving pie plans 🥧" },
                   "loading the inbox again while Undo is offered leaves the archived conversation out")
+            let unread = inboxUnread.values.first ?? 0
+            check(mail.unreadInbox == unread - 1, "and its count without its unread message", "\(mail.unreadInbox), was \(unread)")
             app.toast?.action?()
             check(mail.conversations.contains { $0.subject == "Thanksgiving pie plans 🥧" }, "Undo puts it back")
+            check(mail.unreadInbox == unread, "and its unread message back in the count", "\(mail.unreadInbox), was \(unread)")
             check(!actions().contains("archive"), "and nothing reached the server")
         }
         step {
@@ -328,6 +342,8 @@ enum SelfTest {
         }
         step {
             check(actions().contains("archive"), "without Undo, the archive reaches the server a moment later")
+            let unread = inboxUnread.values.first ?? 0
+            check(mail.unreadInbox == unread - 1, "and the inbox's count stays without its unread message", "\(mail.unreadInbox), was \(unread)")
             mail.select(folderID: nil)
             wait("All Mail") { mail.selectedFolderID == nil && !mail.isLoadingList && !mail.conversations.isEmpty }
         }
