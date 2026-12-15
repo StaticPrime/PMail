@@ -24,7 +24,8 @@ public struct Invitation: Sendable, Hashable {
     /// The iCalendar text as it came.
     public var text: String
     /// Who the email came from (its From), when known: only the organizer's own email changes an event already on the
-    /// calendar, and only a guest's own email gives their answer (RFC 6047 §3).
+    /// calendar, and only a guest's own email gives their answer (RFC 6047 §3). Not known when the server that received
+    /// it found the From address forged (`MessageSummary.credibleFrom`).
     public var sender: MailAddress? = nil
 
     /// Whether a file is an invitation's: a text/calendar or application/ics part, or a .ics file.

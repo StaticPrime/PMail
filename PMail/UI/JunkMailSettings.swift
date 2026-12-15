@@ -64,10 +64,18 @@ struct JunkMailSettingsPane: View {
             .pickerStyle(.radioGroup)
             .disabled(!filters)
         }
-        Section("Never junk") {
+        Section {
             Toggle("Mail from people in my contacts", isOn: $junk.policy.exemptsContacts)
             Toggle("Mail from people I’ve written to", isOn: $junk.policy.exemptsPreviousRecipients)
             Toggle("Mail addressed to me by my full name", isOn: $junk.policy.exemptsFullName)
+        } header: {
+            Text("Never junk")
+        } footer: {
+            // Anyone can write a contact's address as the sender: only the server's check shows it's theirs.
+            Text("Mail from people you know counts only when your mail server confirms it came from their address.")
+                .font(.pm(11.5))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .disabled(!filters || custom)
         Section {

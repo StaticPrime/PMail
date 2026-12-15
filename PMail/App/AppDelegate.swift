@@ -23,7 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             BuiltInTor.shared.connectedFetcher = { _ in SampleRemoteFetcher.shared }
         }
         #endif
+        #if DEBUG
         let oauth = OAuthConfiguration.load()
+        #else
+        // A released copy signs in with the settings it was built with (its Info.plist), never with whatever environment
+        // it was started in: the PMAIL_ variables are for runs from Xcode or a shell (see Config/Debug.xcconfig).
+        let oauth = OAuthConfiguration.load(environment: [:])
+        #endif
         let accounts = makeAccounts(oauth: oauth)
         app = AppModel(accounts: accounts, oauth: oauth)
         accounts.app = app

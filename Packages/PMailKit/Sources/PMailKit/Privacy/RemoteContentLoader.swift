@@ -120,7 +120,7 @@ public final class RemoteContentLoader: Sendable {
 
     private func fetch(_ reference: RemoteReference, cache: RemoteContentCache?) async throws -> RemoteResource {
         let route = route.withLock { $0 }
-        guard RemoteAddressPolicy.allows(reference.url, throughProxy: route.throughProxy) else { throw RemoteContentError.refusedAddress }
+        guard RemoteAddressPolicy.allows(reference.url) else { throw RemoteContentError.refusedAddress }
         var request = URLRequest(url: reference.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue(PrivateSession.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(PrivateSession.acceptLanguage, forHTTPHeaderField: "Accept-Language")

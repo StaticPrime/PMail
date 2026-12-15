@@ -377,7 +377,8 @@ public struct JunkPolicy: Codable, Sendable, Equatable {
 
     public var filtersJunk = true
     public var junkAction = JunkAction.mark
-    /// Mail never taken for junk: from people in the contacts, people written to before, and mail addressed by full name.
+    /// Mail never taken for junk: from people in the contacts and people written to before (when the server that
+    /// received it confirms their address sent it), and mail addressed by full name.
     public var exemptsContacts = true
     public var exemptsPreviousRecipients = true
     public var exemptsFullName = true
@@ -412,9 +413,19 @@ public struct JunkPolicy: Codable, Sendable, Equatable {
         return junkAction == .mark ? .markJunk : .moveToJunk
     }
 
+    /// Whether a message the Advanced rule couldn't move out of the inbox (offline, or a server that wouldn't make the
+    /// folder) is marked as junk where it stays: when it was going to Junk, or the filter judged it junk. The built-in
+    /// actions mark what they can't move the same way, so it's held as spam: its invitation isn't taken in and its
+    /// pictures don't load by themselves. Either way it isn't announced.
+    public static func marksJunk(afterFailing move: RuleAction.Kind, isJunk: Bool) -> Bool {
+        move == .moveToJunk || isJunk
+    }
+
+    /// Whether junk is let through: from someone the person knows, when the server that received it found it really is
+    /// from their address's domain (anyone can write any From address), or addressed to the person by their full name.
     public func isExempt(_ facts: MessageFacts) -> Bool {
-        (exemptsContacts && facts.senderInContacts) || (exemptsPreviousRecipients && facts.senderInPreviousRecipients)
-            || (exemptsFullName && facts.addressedToFullName)
+        let knownSender = (exemptsContacts && facts.senderInContacts) || (exemptsPreviousRecipients && facts.senderInPreviousRecipients)
+        return (knownSender && facts.summary.hasVerifiedSender) || (exemptsFullName && facts.addressedToFullName)
     }
 
     // Settings saved by an earlier version may lack newer keys; those take their defaults.

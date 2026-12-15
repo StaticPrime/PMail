@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import Testing
 @testable import PMailKit
 
@@ -93,16 +94,49 @@ struct RemoteContentTests {
     }
 
     @Test func onlyAddressesOnTheInternetLoad() {
-        func allows(_ text: String, proxy: Bool = false) -> Bool { RemoteAddressPolicy.allows(URL(string: text)!, throughProxy: proxy) }
+        func allows(_ text: String) -> Bool { RemoteAddressPolicy.allows(URL(string: text)!) }
         #expect(allows("https://pics.example/a.png") && allows("http://203.0.113.9/a.png") && allows("https://[2001:db8::1]/a.png"))
         for local in ["http://localhost/a", "http://app.localhost/a", "http://127.0.0.1/a", "http://127.1/a", "http://2130706433/a", "http://0x7f.1/a",
                       "http://10.0.0.2/a", "http://192.168.1.1/reboot", "http://172.20.0.1/a", "http://169.254.169.254/latest", "http://100.64.0.1/a",
                       "http://0.0.0.0/a", "http://[::1]/a", "http://[fe80::1]/a", "http://[fd12::1]/a", "http://[::ffff:192.168.1.1]/a", "ftp://pics.example/a"] {
             #expect(!allows(local), "\(local)")
         }
-        #expect(allows("http://intranet/a") && allows("http://nas.local/a"), "names are left to the system without a proxy")
-        #expect(!allows("http://intranet/a", proxy: true) && !allows("http://nas.local/a", proxy: true), "but no proxy can carry them")
-        #expect(allows("https://pics.example/a.png", proxy: true))
+        for nearby in ["http://intranet/a", "http://nas.local/a", "http://router.home.arpa/a", "http://printer./a"] {
+            #expect(!allows(nearby), "names that only mean something nearby, on any route: \(nearby)")
+        }
+    }
+
+    /// Straight from the Mac, a name is looked up before it's asked for: one that points at the Mac itself is refused,
+    /// whatever else it points at, while one on the local network still loads. An address written out isn't looked up.
+    @Test func aNameThatPointsAtTheMacIsRefused() async throws {
+        let url = try #require(URL(string: "http://pics.example/a.png"))
+        let thisMac: [[[UInt8]]] = [
+            [[127, 0, 0, 1]], [[127, 9, 9, 9]], [[0, 0, 0, 0]], [[93, 184, 216, 34], [127, 0, 0, 1]],
+            [[UInt8](repeating: 0, count: 15) + [1]], [[UInt8](repeating: 0, count: 16)],
+            [[UInt8](repeating: 0, count: 10) + [0xff, 0xff, 127, 0, 0, 1]],
+        ]
+        for addresses in thisMac {
+            await #expect(throws: RemoteContentError.refusedAddress, "\(addresses)") {
+                try await PrivateFetcher.refuseThisMac(url, lookup: { _ in addresses })
+            }
+        }
+        let elsewhere: [[[UInt8]]] = [
+            [[93, 184, 216, 34]], [[192, 168, 1, 20]], [[10, 0, 0, 2]],
+            [[0x20, 0x01, 0x0d, 0xb8] + [UInt8](repeating: 0, count: 11) + [1]],
+            [[UInt8](repeating: 0, count: 10) + [0xff, 0xff, 192, 168, 1, 1]],
+        ]
+        for addresses in elsewhere {
+            try await PrivateFetcher.refuseThisMac(url, lookup: { _ in addresses })
+        }
+        await #expect(throws: PMailError.self, "a name that can't be found isn't asked for") {
+            try await PrivateFetcher.refuseThisMac(url, lookup: { _ in nil })
+        }
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        try await PrivateFetcher.refuseThisMac(try #require(URL(string: "http://203.0.113.9/a.png")), lookup: { _ in asked.withLock { $0 += 1 }; return nil })
+        #expect(asked.withLock { $0 } == 0, "an address written out isn't looked up")
+        // The system's own lookup reads its answers in the right order.
+        #expect(PrivateFetcher.addresses(of: "127.0.0.1") == [[127, 0, 0, 1]])
+        #expect(PrivateFetcher.addresses(of: "::1") == [[UInt8](repeating: 0, count: 15) + [1]])
     }
 
     @Test func privateSessionsKeepNothingAndNeverGoAroundTheProxy() throws {

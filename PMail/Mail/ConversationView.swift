@@ -397,7 +397,7 @@ private struct InvitationCard: View {
         if data == nil { data = try? await mail.service.loadAttachment(file, in: message.summary) }
         // Nothing from a file HealthyPaws hasn't passed goes on the screen or the calendar.
         guard let data, await HealthyPaws.shared.isClean(data, name: file.filename) else { return nil }
-        return Invitation.read(data, ownerEmail: mail.account.email, sender: message.summary.from)
+        return Invitation.read(data, ownerEmail: mail.account.email, sender: message.summary.credibleFrom)
     }
 
     private func card(_ invitation: Invitation, _ calendar: CalendarViewModel) -> some View {
@@ -568,7 +568,7 @@ private struct AttachmentStrip: View {
             return
         }
         guard let data = await data(for: attachment), let calendar = mail.session?.calendar,
-              let invitation = Invitation.read(data, ownerEmail: mail.account.email, sender: message.summary.from) else {
+              let invitation = Invitation.read(data, ownerEmail: mail.account.email, sender: message.summary.credibleFrom) else {
             app.show("PMail couldn’t read the event in “\(attachment.filename)”.")
             return
         }

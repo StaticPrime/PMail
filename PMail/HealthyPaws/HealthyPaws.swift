@@ -284,7 +284,8 @@ final class HealthyPaws {
 
     // MARK: Phishing
 
-    /// Senders whose mail isn't checked for phishing: everyone in any account's contacts, and everyone marked as not spam.
+    /// Senders whose mail isn't checked for phishing: everyone in any account's contacts, and everyone marked as not spam,
+    /// when the server that received the message confirms it's from them (`PhishingScreen.needingCheck`).
     func trustedSenders(among sessions: [AccountSession]) async -> Set<String> {
         var trusted: Set<String> = []
         for session in sessions {

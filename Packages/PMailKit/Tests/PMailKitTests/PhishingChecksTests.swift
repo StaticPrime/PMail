@@ -14,11 +14,24 @@ struct PhishingChecksTests {
 
     @Test("Mail from a trusted sender, checked before, kept out of junk or not sent yet isn't checked")
     func choosing() {
-        let messages = [message("stranger", from: "who@example.net"), message("friend", from: "Friend@Example.com"),
+        var friend = message("friend", from: "Friend@Example.com")
+        friend.senderHints = SenderHints(authentication: SenderAuthentication(passed: true, domain: "example.com"))
+        let messages = [message("stranger", from: "who@example.net"), friend,
                         message("seen", from: "who@example.net"), message("kept", from: "who@example.net"),
                         message("draft", from: "me@example.com", isDraft: true)]
         let wanted = PhishingScreen.needingCheck(messages, trusted: ["friend@example.com"], checked: ["seen"], kept: ["kept"])
         #expect(wanted.map(\.id) == ["stranger"])
+    }
+
+    @Test("A trusted sender's address is only believed when the server that received the mail confirms it")
+    func trustedSendersMustBeConfirmed() {
+        var forged = message("forged", from: "friend@example.com")
+        forged.senderHints = SenderHints(authentication: SenderAuthentication(passed: false, domain: "example.com"))
+        var elsewhere = message("elsewhere", from: "friend@example.com")
+        elsewhere.senderHints = SenderHints(authentication: SenderAuthentication(passed: true, domain: "attacker.example"))
+        let unsaid = message("unsaid", from: "friend@example.com")
+        let wanted = PhishingScreen.needingCheck([forged, elsewhere, unsaid], trusted: ["friend@example.com"], checked: [], kept: [])
+        #expect(wanted.map(\.id) == ["forged", "elsewhere", "unsaid"])
     }
 
     @Test("What was found is kept with the message, wherever it's listed")

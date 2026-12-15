@@ -93,9 +93,10 @@ public enum RemoteContentError: Error, Sendable, Equatable, LocalizedError {
 
 /// Which addresses PMail loads remote content from: http and https on the internet, never the Mac itself or its
 /// local network, which mail has no business reaching (a picture mustn't be able to poke a router) and which no proxy
-/// would carry. Through a proxy, not names that only mean something nearby (`printer`, `nas.local`) either.
+/// would carry. Nor names that only mean something nearby (`printer`, `nas.local`), on any route. A name that looks like
+/// the internet's but points at the Mac itself is refused once it's looked up (`PrivateFetcher`).
 public enum RemoteAddressPolicy {
-    public static func allows(_ url: URL, throughProxy: Bool) -> Bool {
+    public static func allows(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", var host = url.host?.lowercased() else {
             return false
         }
@@ -104,8 +105,17 @@ public enum RemoteAddressPolicy {
         if host.isEmpty || host == "localhost" || host.hasSuffix(".localhost") { return false }
         if host.contains(":") { return ipv6(host).map { isPublic(ipv6: $0) } ?? false }
         if let address = ipv4(host) { return isPublic(ipv4: address) }
-        if throughProxy, !host.contains(".") || host.hasSuffix(".local") || host.hasSuffix(".home.arpa") { return false }
+        if !host.contains(".") || host.hasSuffix(".local") || host.hasSuffix(".home.arpa") { return false }
         return true
+    }
+
+    /// Whether a looked-up address (4 bytes, or 16 for IPv6) is the Mac itself: loopback (127.0.0.0/8, ::1) or "this
+    /// host" (0.0.0.0/8, ::), an IPv4 one written as IPv6 too.
+    static func isThisMac(_ bytes: [UInt8]) -> Bool {
+        if bytes.count == 4 { return bytes[0] == 127 || bytes[0] == 0 }
+        guard bytes.count == 16, bytes[0..<10].allSatisfy({ $0 == 0 }),
+              (bytes[10] == 0 && bytes[11] == 0) || (bytes[10] == 0xff && bytes[11] == 0xff) else { return false }
+        return isThisMac(Array(bytes[12..<16]))
     }
 
     /// An IPv4 address in any form the system accepts (`127.1`, `0x7f000001` and `2130706433` among them), as bytes.
@@ -153,25 +163,81 @@ public protocol RemoteFetcher: Sendable {
     func fetch(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse)
 }
 
+/// Looks a host name up as the system does to connect to it: every address it has, as bytes (4 for IPv4, 16 for
+/// IPv6). Nil when it can't be found.
+public typealias HostLookup = @Sendable (String) async -> [[UInt8]]?
+
 /// The internet, through a private session (see `PrivateSession`): directly, or only through a proxy.
 public final class PrivateFetcher: RemoteFetcher {
     private let session: URLSession
     private let throughProxy: Bool
+    private let lookup: HostLookup
 
     /// Nil when the proxy doesn't say where it is.
-    public init?(proxy: RemoteContentProxy?, password: String?) {
+    public init?(proxy: RemoteContentProxy?, password: String?, lookup: @escaping HostLookup = PrivateFetcher.systemLookup) {
         guard let configuration = PrivateSession.configuration(proxy: proxy, password: password) else { return nil }
         session = URLSession(configuration: configuration)
         throughProxy = proxy != nil
+        self.lookup = lookup
     }
 
     deinit {
         session.finishTasksAndInvalidate()
     }
 
+    /// Refuses a name that points at the Mac itself, as it's looked up now (straight from the Mac, that's where the
+    /// request would go: a mail sender can name a public host that does). Names on the local network still load, and an
+    /// address written out was judged by `RemoteAddressPolicy` already. Through a proxy the proxy looks names up, far
+    /// from here, so this isn't asked. A name asked for again with another answer within moments (DNS rebinding) can
+    /// still get past it.
+    static func refuseThisMac(_ url: URL, lookup: HostLookup) async throws {
+        guard var host = url.host?.lowercased() else { throw RemoteContentError.refusedAddress }
+        host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host.contains(":") || RemoteAddressPolicy.ipv4(host) != nil { return }
+        guard let addresses = await lookup(host), !addresses.isEmpty else {
+            throw PMailError.connectionFailed("The server “\(host)” couldn’t be found.")
+        }
+        if addresses.contains(where: RemoteAddressPolicy.isThisMac) { throw RemoteContentError.refusedAddress }
+    }
+
+    /// The system's lookup (getaddrinfo), away from the caller's thread.
+    public static let systemLookup: HostLookup = { host in
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: addresses(of: host)) }
+        }
+    }
+
+    static func addresses(of host: String) -> [[UInt8]]? {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return nil }
+        defer { freeaddrinfo(first) }
+        var found: [[UInt8]] = []
+        var entry: UnsafeMutablePointer<addrinfo>? = first
+        while let current = entry {
+            if let address = current.pointee.ai_addr {
+                switch Int32(address.pointee.sa_family) {
+                case AF_INET:
+                    var value = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                    found.append(withUnsafeBytes(of: &value) { Array($0) })
+                case AF_INET6:
+                    var value = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
+                    found.append(withUnsafeBytes(of: &value) { Array($0) })
+                default:
+                    break
+                }
+            }
+            entry = current.pointee.ai_next
+        }
+        return found
+    }
+
     public func fetch(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
+        if !throughProxy, let url = request.url { try await Self.refuseThisMac(url, lookup: lookup) }
         do {
-            let (bytes, response) = try await session.bytes(for: request, delegate: RedirectGuard(throughProxy: throughProxy))
+            let (bytes, response) = try await session.bytes(for: request, delegate: RedirectGuard(throughProxy: throughProxy, lookup: lookup))
             guard let http = response as? HTTPURLResponse else { throw PMailError.protocolError("not an HTTP response") }
             if http.expectedContentLength > Int64(limit) {
                 bytes.task.cancel()
@@ -206,17 +272,20 @@ public final class PrivateFetcher: RemoteFetcher {
 /// Follows a few redirects, and none to an address PMail wouldn't load from in the first place.
 private final class RedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let throughProxy: Bool
+    private let lookup: HostLookup
     private let lock = NSLock()
     private var count = 0
 
-    init(throughProxy: Bool) {
+    init(throughProxy: Bool, lookup: @escaping HostLookup) {
         self.throughProxy = throughProxy
+        self.lookup = lookup
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         let count = lock.withLock { self.count += 1; return self.count }
-        guard count <= 5, let url = request.url, RemoteAddressPolicy.allows(url, throughProxy: throughProxy) else { return nil }
+        guard count <= 5, let url = request.url, RemoteAddressPolicy.allows(url) else { return nil }
+        if !throughProxy, (try? await PrivateFetcher.refuseThisMac(url, lookup: lookup)) == nil { return nil }
         return request
     }
 }

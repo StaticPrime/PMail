@@ -105,13 +105,14 @@ public actor NotSpamSenders {
 /// Which messages are checked for phishing.
 public enum PhishingScreen {
     /// Of these messages, those to check: not drafts, nor mail from a trusted sender (someone in contacts, or one marked
-    /// as not spam), nor mail checked before or taken out of junk by hand.
+    /// as not spam) that the server that received it found really is from their address's domain, as phishing often
+    /// claims to be from someone the person knows; nor mail checked before or taken out of junk by hand.
     public static func needingCheck(_ messages: [MessageSummary], trusted: Set<String>, checked: Set<String>,
                                     kept: Set<String>) -> [MessageSummary] {
         messages.filter { message in
             guard !message.isDraft, !checked.contains(message.id), !kept.contains(message.id) else { return false }
             guard let sender = message.from?.email.lowercased() else { return true }
-            return !trusted.contains(sender)
+            return !(trusted.contains(sender) && message.hasVerifiedSender)
         }
     }
 }

@@ -2350,6 +2350,11 @@ enum SelfTest {
             guard let service = sampleMail else { return nil }
             return read { await service.summary(ofSubject: subject) } ?? nil
         }
+        // What the server that received a message found of its From address (its DMARC result in Authentication-Results):
+        // that it came from the address's domain, or that it was forged.
+        func confirmed(_ email: String, _ passed: Bool = true) -> SenderHints {
+            SenderHints(authentication: SenderAuthentication(passed: passed, domain: String(email.split(separator: "@").last ?? "")))
+        }
         let prize = "Click here to claim your free prize money before it expires"
         step {
             let policy = junk.policy
@@ -2403,17 +2408,25 @@ enum SelfTest {
             junk.policy.junkAction = .moveToJunk
             let recipients = session.storage.recipients
             _ = read { await recipients.record(["friend@lucky-winner.example"]) }
-            deliver([("Claim your prize money now", "friend@lucky-winner.example", prize), ("URGENT: free prize waiting", "stranger@lucky-winner.example", prize)],
-                    minutes: 5)
+            let friend = "friend@lucky-winner.example"
+            deliver("Claim your prize money now", from: friend, text: prize, hints: confirmed(friend), minutes: 5)
+            deliver("URGENT: free prize waiting", from: "stranger@lucky-winner.example", text: prize, minutes: 5.1)
+            // Their address on mail their domain's server didn't send.
+            deliver("Claim your prize money today", from: friend, text: prize, hints: confirmed(friend, false), minutes: 5.2)
             deliver("Your FREE prize, Jamie!!", from: "named@lucky-winner.example", text: prize, byName: true, minutes: 6)
             wait("the junk to go to the spam folder") {
-                serverLabels("URGENT: free prize waiting").contains("SPAM") && !serverLabels("Your FREE prize, Jamie!!").isEmpty
+                delivering == 0 && app.sync?.isChecking(session) != true
+                    && serverLabels("URGENT: free prize waiting").contains("SPAM") && serverLabels("Claim your prize money today").contains("SPAM")
+                    && !serverLabels("Your FREE prize, Jamie!!").isEmpty && !serverLabels("Claim your prize money now").isEmpty
             }
         }
         step {
             check(serverLabels("URGENT: free prize waiting").contains("SPAM"), "set to move junk, it goes straight to the spam folder")
-            check(!serverLabels("Claim your prize money now").contains("SPAM"), "but junk-like mail from someone written to before is never junk",
+            check(!serverLabels("Claim your prize money now").contains("SPAM"),
+                  "but junk-like mail from someone written to before, that their mail server confirms is from them, is never junk",
                   serverLabels("Claim your prize money now").joined(separator: " "))
+            check(serverLabels("Claim your prize money today").contains("SPAM"), "while their address on mail it says is forged is",
+                  serverLabels("Claim your prize money today").joined(separator: " "))
             check(!serverLabels("Your FREE prize, Jamie!!").contains("SPAM"), "nor mail addressed to the person by their full name")
             junk.policy.junkAction = .custom
             junk.policy.customRule = MailRule(description: "Invoices", conditions: [RuleCondition(.subject, .contains, "invoice")],
@@ -2549,13 +2562,20 @@ enum SelfTest {
             let friend = contacts?.first { $0.kind == .contact && !$0.emails.isEmpty }?.emails.first?.value ?? ""
             check(!friend.isEmpty, "the sample account has a contact to write from")
             phishingScans = scans(for: .phishing)
-            deliver([("Photos from the park", friend, "phishing-sample"),
-                     ("Prize inside", "win@prizes-example.example", "phishing-sample")], minutes: 22)
-            wait("the stranger's to go to spam") { serverLabels("Prize inside").contains("SPAM") }
+            deliver("Photos from the park", from: friend, text: "phishing-sample", hints: confirmed(friend), minutes: 22)
+            deliver("Prize inside", from: "win@prizes-example.example", text: "phishing-sample", minutes: 22.1)
+            // The contact's address on mail their domain's server didn't send.
+            deliver("More photos from the park", from: friend, text: "phishing-sample", hints: confirmed(friend, false), minutes: 22.2)
+            wait("the stranger's and the forged one to go to spam") {
+                delivering == 0 && app.sync?.isChecking(session) != true && serverLabels("Prize inside").contains("SPAM")
+                    && serverLabels("More photos from the park").contains("SPAM")
+            }
         }
         step {
-            check(!serverLabels("Photos from the park").contains("SPAM") && scans(for: .phishing) == phishingScans + 1,
-                  "mail from someone in contacts isn't checked")
+            check(!serverLabels("Photos from the park").contains("SPAM") && scans(for: .phishing) == phishingScans + 2,
+                  "mail from someone in contacts, that their mail server confirms is from them, isn't checked",
+                  "\(scans(for: .phishing) - phishingScans) checked")
+            check(serverLabels("More photos from the park").contains("SPAM"), "while their address on mail it says is forged is")
             if let flagged = serverSummary("Verify your account") { mail.notPhishing(flagged) }
             wait("it to come back to the inbox") { serverLabels("Verify your account").contains("INBOX") }
         }
@@ -2563,9 +2583,12 @@ enum SelfTest {
             check(serverLabels("Verify your account").contains("INBOX") && !serverLabels("Verify your account").contains("SPAM"),
                   "Not Spam brings a flagged message back to the inbox")
             phishingScans = scans(for: .phishing)
-            deliver([("Your statement", "security@bank-example.example", "phishing-sample"),
-                     ("Claim now", "other@prizes-example.example", "phishing-sample")], minutes: 24)
-            wait("the stranger's to go to spam") { serverLabels("Claim now").contains("SPAM") }
+            let bank = "security@bank-example.example"
+            deliver("Your statement", from: bank, text: "phishing-sample", hints: confirmed(bank), minutes: 24)
+            deliver("Claim now", from: "other@prizes-example.example", text: "phishing-sample", minutes: 24.1)
+            wait("the stranger's to go to spam") {
+                delivering == 0 && app.sync?.isChecking(session) != true && serverLabels("Claim now").contains("SPAM")
+            }
         }
         step {
             check(!serverLabels("Your statement").contains("SPAM") && scans(for: .phishing) == phishingScans + 1,
@@ -2574,7 +2597,9 @@ enum SelfTest {
             wait("it to be reported") { serverLabels("Your statement").contains("SPAM") }
         }
         step {
-            deliver("Your statement, again", from: "security@bank-example.example", text: "phishing-sample", minutes: 26)
+            // Confirmed as theirs too: it's checked because it was reported.
+            deliver("Your statement, again", from: "security@bank-example.example", text: "phishing-sample",
+                    hints: confirmed("security@bank-example.example"), minutes: 26)
             wait("the reported sender's mail to be checked again") { serverLabels("Your statement, again").contains("SPAM") }
         }
         step {

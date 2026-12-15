@@ -70,7 +70,7 @@ final class NewMailFilter {
                 moves[.trash, default: []].append(summary)
                 result.movedOut.insert(summary.id)
             case let .actions(actions):
-                await perform(actions, on: summary, in: session, result: &result)
+                await perform(actions, on: summary, isJunk: facts.isJunk, in: session, result: &result)
             }
         }
         for (action, summaries) in moves {
@@ -90,8 +90,10 @@ final class NewMailFilter {
     }
 
     /// The Advanced rule's actions: marks, stars, labels and the rest first, then the first move (after which the
-    /// message is somewhere else).
-    private func perform(_ actions: [RuleAction], on summary: MessageSummary, in session: AccountSession, result: inout Result) async {
+    /// message is somewhere else). A move that fails leaves it in the inbox unannounced, marked as junk when it was junk
+    /// being moved away (`JunkPolicy.marksJunk`).
+    private func perform(_ actions: [RuleAction], on summary: MessageSummary, isJunk: Bool, in session: AccountSession,
+                         result: inout Result) async {
         let service = session.services.mail
         let staying = actions.filter { !$0.kind.movesOut }
         let move = actions.first { $0.kind.movesOut }
@@ -110,7 +112,13 @@ final class NewMailFilter {
             case .bounceDockIcon: NSApp.requestUserAttention(.informationalRequest)
             case .moveToJunk, .moveToTrash, .archive:
                 let move: MailAction = action.kind == .moveToJunk ? .markSpam : action.kind == .moveToTrash ? .trash : .archive
-                guard (try? await service.perform(move, on: [summary])) != nil else { continue }
+                guard (try? await service.perform(move, on: [summary])) != nil else {
+                    result.quiet.insert(summary.id)
+                    if JunkPolicy.marksJunk(afterFailing: action.kind, isJunk: isJunk) {
+                        await session.storage.junkMarks.mark([summary], as: .junk)
+                    }
+                    continue
+                }
                 result.movedOut.insert(summary.id)
             }
         }

@@ -64,19 +64,24 @@ public struct SenderHints: Codable, Sendable, Hashable {
     /// Whether a mail server's spam filter marked it as junk in its headers (X-Spam-Flag, X-Spam-Status, X-Spam,
     /// X-MS-Exchange-Organization-SCL) without moving it; nil when no such header says either way.
     public var serverMarkedJunk: Bool?
+    /// What the receiving server found when it checked who sent it (its Authentication-Results); nil when it doesn't
+    /// say, as for messages listed before PMail asked.
+    public var authentication: SenderAuthentication?
 
     public init(canUnsubscribe: Bool = false, listID: String? = nil, isBulk: Bool = false, isAutomatic: Bool = false,
-                serverMarkedJunk: Bool? = nil) {
+                serverMarkedJunk: Bool? = nil, authentication: SenderAuthentication? = nil) {
         self.canUnsubscribe = canUnsubscribe
         self.listID = listID
         self.isBulk = isBulk
         self.isAutomatic = isAutomatic
         self.serverMarkedJunk = serverMarkedJunk
+        self.authentication = authentication
     }
 
-    /// What a message's List-Unsubscribe, List-Id, Precedence and Auto-Submitted header fields say, and any spam filter's
-    /// marks. `field` gives a field's value by its name in lowercase, or nil when the message doesn't have it.
-    public init(field: (String) -> String?) {
+    /// What a message's List-Unsubscribe, List-Id, Precedence and Auto-Submitted header fields say, any spam filter's
+    /// marks, and the receiving server's check of who sent it. `field` gives a field's value by its name in lowercase,
+    /// or nil when the message doesn't have it; `authenticationResults`, every Authentication-Results field, in order.
+    public init(field: (String) -> String?, authenticationResults: [String] = []) {
         func value(_ name: String) -> String? {
             guard let value = field(name)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return value
@@ -88,7 +93,7 @@ public struct SenderHints: Codable, Sendable, Hashable {
         self.init(canUnsubscribe: value("list-unsubscribe") != nil, listID: value("list-id").flatMap(Self.listIdentifier),
                   isBulk: keyword("precedence").map { ["bulk", "list", "junk"].contains($0) } ?? false,
                   isAutomatic: keyword("auto-submitted").map { !$0.isEmpty && $0 != "no" } ?? false,
-                  serverMarkedJunk: Self.spamMark(keyword))
+                  serverMarkedJunk: Self.spamMark(keyword), authentication: SenderAuthentication.read(authenticationResults))
     }
 
     /// What spam filters' headers say: "X-Spam-Flag: YES", "X-Spam-Status: Yes, score=7.1", "X-Spam: Yes", or an
@@ -113,8 +118,12 @@ public struct SenderHints: Codable, Sendable, Hashable {
 }
 
 extension ParsedMessage {
-    /// What the message's headers say about its sender, for sorting an inbox into categories.
-    public var senderHints: SenderHints { SenderHints(field: { header($0) }) }
+    /// What the message's headers say about its sender, for sorting an inbox into categories, and whether the server
+    /// that received it found it was from the From address's domain.
+    public var senderHints: SenderHints {
+        SenderHints(field: { header($0) },
+                    authenticationResults: headers.filter { $0.name.caseInsensitiveCompare("Authentication-Results") == .orderedSame }.map(\.value))
+    }
 }
 
 /// Sorts one account's inbox into categories: by the person's own choice for a sender ("always put mail from them in

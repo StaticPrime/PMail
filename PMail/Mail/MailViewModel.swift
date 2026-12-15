@@ -1577,7 +1577,7 @@ final class MailViewModel {
         if wasInSpam {
             perform(.notSpam, onMessage: message)
         } else {
-            app?.show("Marked as not spam. Mail from \(message.from?.email ?? "this sender") won’t be checked for phishing.")
+            app?.show("Marked as not spam. Mail from \(message.from?.email ?? "this sender") won’t be checked for phishing when your mail server confirms it’s from them.")
         }
     }
 

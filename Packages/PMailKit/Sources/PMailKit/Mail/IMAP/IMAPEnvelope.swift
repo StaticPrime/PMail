@@ -153,12 +153,25 @@ enum MessageIDs {
 enum IMAPHeaderFields {
     /// Lowercased field names and their unfolded values; the first field of each name wins.
     static func parse(_ data: Data) -> [String: String] {
-        let text = String(decoding: data, as: UTF8.self)
         var fields: [String: String] = [:]
+        for (name, value) in all(data) where fields[name] == nil { fields[name] = value }
+        return fields
+    }
+
+    /// Every value of one field (its name in lowercase), unfolded, in the order they come: for fields a message has
+    /// several of, as each server it passed through adds its own (Authentication-Results).
+    static func values(of name: String, in data: Data) -> [String] {
+        all(data).filter { $0.name == name }.map(\.value)
+    }
+
+    /// Every field, its name lowercased and its value unfolded, in order.
+    private static func all(_ data: Data) -> [(name: String, value: String)] {
+        let text = String(decoding: data, as: UTF8.self)
+        var fields: [(name: String, value: String)] = []
         var name: String?
         var value = ""
         func finish() {
-            if let name, fields[name] == nil { fields[name] = value.trimmingCharacters(in: .whitespaces) }
+            if let name { fields.append((name, value.trimmingCharacters(in: .whitespaces))) }
         }
         for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             if let first = line.first, first == " " || first == "\t" {

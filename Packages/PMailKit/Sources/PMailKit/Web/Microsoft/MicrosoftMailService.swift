@@ -198,7 +198,16 @@ public actor MicrosoftMailService: MailService {
                               isUnread: !(json["isRead"].bool ?? true), isStarred: json["flag"]["flagStatus"].string == "flagged",
                               isImportant: json["importance"].string == "high", isDraft: json["isDraft"].bool ?? false,
                               hasAttachments: json["hasAttachments"].bool ?? false,
-                              messageIDHeader: json["internetMessageId"].nonEmpty)
+                              messageIDHeader: json["internetMessageId"].nonEmpty,
+                              senderHints: senderHints(from: json["internetMessageHeaders"].array))
+    }
+
+    /// Whether the server that received a message found it was from its From address's domain, from the headers Graph
+    /// gives when asked (`internetMessageHeaders`: new mail asks, since they're long). Nil when it doesn't say.
+    static func senderHints(from headers: [JSONValue]) -> SenderHints? {
+        let results = headers.filter { $0["name"].string?.caseInsensitiveCompare("Authentication-Results") == .orderedSame }
+            .compactMap { $0["value"].string }
+        return SenderAuthentication.read(results).map { SenderHints(authentication: $0) }
     }
 
     // MARK: New mail
@@ -220,7 +229,7 @@ public actor MicrosoftMailService: MailService {
             return NewMail(messages: [], state: MailSyncState(start), inboxUnread: await unread)
         }
         let query = [("$filter", "receivedDateTime gt \(WebDate.utcString(since))"), ("$orderby", "receivedDateTime desc"),
-                     ("$top", String(Self.newMailLimit)), ("$select", Self.messageFields)]
+                     ("$top", String(Self.newMailLimit)), ("$select", Self.messageFields + ",internetMessageHeaders")]
         let items = try await client.get(Self.url("mailFolders/inbox/messages", query), headers: Self.headers)["value"].array
         var newest: (time: Date, text: String)?
         var messages: [MessageSummary] = []

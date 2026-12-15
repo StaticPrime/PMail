@@ -37,7 +37,7 @@ public actor IMAPClient {
     /// server's spam filter marks junk with.
     public static let summaryItems = "UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE "
         + "BODY.PEEK[HEADER.FIELDS (REFERENCES IN-REPLY-TO LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED "
-        + "X-SPAM-FLAG X-SPAM-STATUS X-SPAM X-MS-EXCHANGE-ORGANIZATION-SCL)]"
+        + "X-SPAM-FLAG X-SPAM-STATUS X-SPAM X-MS-EXCHANGE-ORGANIZATION-SCL AUTHENTICATION-RESULTS)]"
 
     private let connector: any ByteStreamConnector
     private var connection: LineConnection?

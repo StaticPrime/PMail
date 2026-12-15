@@ -86,9 +86,11 @@ extension IMAPMailService {
         categoryIndex.batchSize = batchSize
     }
 
-    /// What a message's header fields (lowercased names, as `IMAPHeaderFields.parse` gives them) say about its sender.
-    nonisolated static func senderHints(from headers: [String: String]) -> SenderHints? {
-        SenderHints(field: { headers[$0] })
+    /// What a message's header fields (lowercased names, as `IMAPHeaderFields.parse` gives them) say about its sender,
+    /// with the receiving server's check of who sent it from the fetched header block.
+    nonisolated static func senderHints(from headers: [String: String], block: Data? = nil) -> SenderHints? {
+        SenderHints(field: { headers[$0] },
+                    authenticationResults: block.map { IMAPHeaderFields.values(of: "authentication-results", in: $0) } ?? [])
     }
 }
 

@@ -81,7 +81,9 @@ struct MailRuleTests {
         #expect(policy.outcome(for: facts, fromBlockedSender: true) == .moveToJunk, "with blocking off it's judged like any mail")
 
         facts.senderInPreviousRecipients = true
-        #expect(policy.outcome(for: facts, fromBlockedSender: false) == .nothing, "someone written to before is never junk")
+        #expect(policy.outcome(for: facts, fromBlockedSender: false) == .moveToJunk, "not while nothing shows the address is theirs")
+        facts.summary.senderHints = SenderHints(authentication: SenderAuthentication(passed: true, domain: "offers.example"))
+        #expect(policy.outcome(for: facts, fromBlockedSender: false) == .nothing, "someone written to before is never junk, once confirmed")
         policy.exemptsPreviousRecipients = false
         #expect(policy.outcome(for: facts, fromBlockedSender: false) == .moveToJunk)
 
@@ -105,6 +107,36 @@ struct MailRuleTests {
         #expect(rule.actions == [RuleAction(.star, id: star)])
         let onlyFolder = #"{"description":"Old","matchesAll":true,"conditions":[],"actions":[{"id":"\#(folder)","kind":"moveToFolder","value":"Promos"}]}"#
         #expect(try JSONDecoder().decode(MailRule.self, from: Data(onlyFolder.utf8)).actions.map(\.kind) == [.moveToJunk], "and never with no actions at all")
+    }
+
+    /// Junk from someone the person knows is let through only when the server that received it confirms their address
+    /// sent it (DMARC passed for the From address's own domain): anyone can write a contact's address as the sender.
+    @Test func knownSendersMustBeConfirmed() {
+        var facts = facts()
+        facts.isJunk = true
+        facts.senderInContacts = true
+        let policy = JunkPolicy()
+        let confirmations: [(SenderAuthentication?, Bool)] = [
+            (nil, false), (SenderAuthentication(passed: false, domain: "offers.example"), false),
+            (SenderAuthentication(passed: true, domain: "elsewhere.example"), false), (SenderAuthentication(passed: true, domain: "Offers.Example"), true),
+        ]
+        for (authentication, exempt) in confirmations {
+            facts.summary.senderHints = SenderHints(authentication: authentication)
+            #expect(policy.isExempt(facts) == exempt, "\(String(describing: authentication))")
+            #expect(policy.outcome(for: facts, fromBlockedSender: false) == (exempt ? .nothing : .markJunk))
+        }
+        // Addressed by full name needs no confirmation: it isn't about who sent it.
+        var named = self.facts(to: [MailAddress(name: "Jamie Rivera", email: "jamie@example.com")])
+        named.isJunk = true
+        #expect(policy.isExempt(named))
+    }
+
+    /// A move the Advanced rule couldn't make leaves the message in the inbox, marked as junk when it was junk on its way
+    /// out, so it's held as spam as the built-in actions hold what they can't move.
+    @Test func aFailedMoveOfJunkMarksIt() {
+        #expect(JunkPolicy.marksJunk(afterFailing: .moveToJunk, isJunk: false))
+        #expect(JunkPolicy.marksJunk(afterFailing: .moveToTrash, isJunk: true) && JunkPolicy.marksJunk(afterFailing: .archive, isJunk: true))
+        #expect(!JunkPolicy.marksJunk(afterFailing: .archive, isJunk: false), "archiving good mail that couldn't move doesn't make it junk")
     }
 
     @Test func serversSpamMarks() {

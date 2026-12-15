@@ -180,12 +180,12 @@ final class UpdateController {
         inherited.forEach { onHandoff?($0) }
     }
 
+    /// The splash screen always shows: Automatic Updates installs a newer version in its place as PMail opens, so nothing
+    /// a copy is started with turns it off.
     private static var showsSplash: Bool {
-        // Launch arguments, which every set of settings sees.
-        let arguments = UserDefaults.standard
-        if arguments.object(forKey: "ShowsSplash") != nil, !arguments.bool(forKey: "ShowsSplash") { return false }
         #if DEBUG
         // Automated runs (the self-test, snapshots) open straight away. The sample accounts on their own still show it.
+        let arguments = UserDefaults.standard
         if arguments.bool(forKey: "PMSelfTest") || arguments.string(forKey: "PMSnapshot") != nil { return false }
         #endif
         return true

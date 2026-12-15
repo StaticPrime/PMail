@@ -309,7 +309,7 @@ public actor IMAPMailService: MailService {
                               isImportant: response.gmailLabels?.contains("\\Important") ?? false,
                               isDraft: response.hasFlag("\\Draft"), hasAttachments: response.bodyStructure?.hasAttachments ?? false,
                               messageIDHeader: messageID, inReplyTo: inReplyTo, references: references, size: response.size,
-                              senderHints: senderHints(from: headers), isInvitation: isInvitation)
+                              senderHints: senderHints(from: headers, block: response.headerFields), isInvitation: isInvitation)
     }
 
     // MARK: Reading

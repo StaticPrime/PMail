@@ -259,7 +259,7 @@ import Testing
         let request = try #require(transport.sent("GET", "\(Self.api)/mailFolders/inbox/messages").first)
         #expect(request.query("$filter") == "receivedDateTime gt 2026-11-23T17:00:00Z")
         #expect(request.query("$orderby") == "receivedDateTime desc" && request.query("$top") == "50")
-        #expect(request.query("$select") == MicrosoftMailService.messageFields)
+        #expect(request.query("$select") == MicrosoftMailService.messageFields + ",internetMessageHeaders")  // For the mail server's verdict on the sender.
         #expect(request.value(forHTTPHeaderField: "Prefer") == "IdType=\"ImmutableId\"")
         #expect(new.messages.map(\.id) == ["AAMkMsg5=", "AAMkMsg4="])  // Read or not, but not the one from the state's second.
         #expect(new.state == MailSyncState("2026-11-23T17:20:00Z"))

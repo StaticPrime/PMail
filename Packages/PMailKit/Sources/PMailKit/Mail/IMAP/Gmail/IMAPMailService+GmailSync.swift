@@ -35,7 +35,7 @@ extension IMAPMailService {
     static let gmailIndexItems = "UID X-GM-MSGID X-GM-THRID X-GM-LABELS FLAGS INTERNALDATE"
     /// The header fields a list row needs.
     static let gmailHeaderItems = "UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID REFERENCES "
-        + "IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED X-SPAM-FLAG X-SPAM-STATUS X-SPAM)]"
+        + "IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED X-SPAM-FLAG X-SPAM-STATUS X-SPAM AUTHENTICATION-RESULTS)]"
     /// The most headers fetched at once.
     static let gmailHeaderBatch = 500
     /// How often every message's inbox tab is looked up again (between, only new mail's is).
@@ -264,7 +264,7 @@ extension IMAPMailService {
         return MessageSummary(id: "", from: parsed.from, to: parsed.to, cc: parsed.cc, subject: parsed.subject,
                               date: parsed.date ?? response.internalDate ?? Date(), hasAttachments: contentType.hasPrefix("multipart/mixed"),
                               messageIDHeader: parsed.messageID, inReplyTo: parsed.inReplyTo, references: parsed.references,
-                              size: response.size, senderHints: senderHints(from: headers),
+                              size: response.size, senderHints: senderHints(from: headers, block: data),
                               isInvitation: contentType.contains("text/calendar") ? true : nil)
     }
 
