@@ -311,8 +311,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             menuItem.title = app.isSidebarExpanded ? "Hide Sidebar" : "Show Sidebar"
             return session != nil
         case #selector(pmSwitchAccount(_:)):
-            let showsAll = app.module == .mail && app.allInboxes.isShowing
-            menuItem.state = !showsAll && (menuItem.representedObject as? UUID) == app.accounts.currentID ? .on : .off
+            menuItem.state = (menuItem.representedObject as? UUID) == app.accounts.currentID ? .on : .off
             return true
         case #selector(pmAllInboxes(_:)):
             menuItem.state = app.module == .mail && app.allInboxes.isShowing ? .on : .off

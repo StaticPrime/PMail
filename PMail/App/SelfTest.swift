@@ -2843,8 +2843,7 @@ enum SelfTest {
             all.check(.none)
             // An archive still waiting out Undo when the list is left, then undone, is back when it shows again.
             all.perform(.archive, on: [picked[0]])
-            app.switchAccount(to: SampleData.googleID)
-            check(!all.isShowing && app.current?.id == SampleData.googleID, "switching to an account leaves All Inboxes")
+            all.hide()
             app.toast?.action?()
             all.show()
             wait("the list again") { !all.isLoading }
@@ -2900,6 +2899,42 @@ enum SelfTest {
             }
             if let event = key("u", window: window) { _ = controller.handleKey(event) }
             check(all.isListing && app.mailListTitle == "All Inboxes", "and U goes back to All Inboxes")
+        }
+        step {
+            // Switching accounts changes what's under All Inboxes, not whether it shows.
+            app.switchAccount(to: SampleData.googleID)
+            app.switchAccount(to: SampleData.microsoftID)
+            check(all.isListing && session.id == SampleData.microsoftID && app.mailListTitle == "All Inboxes",
+                  "switching accounts keeps All Inboxes showing", app.mailListTitle)
+            app.searchText = "the"
+            app.searchMail("the")
+            app.switchAccount(to: SampleData.googleID)
+            check(all.activeSearch == "the" && app.searchText == "the", "and a search of every account", app.searchText)
+            app.clearMailSearch()
+            app.searchText = ""
+            wait("the inboxes again") { !all.isLoading && !all.entries.isEmpty }
+        }
+        step {
+            // Undo still works once another account's conversation is opened.
+            guard let row = all.entries.first(where: { $0.accountID == SampleData.googleID }),
+                  let other = all.entries.first(where: { $0.accountID == SampleData.microsoftID }) else { return check(false, "rows of two accounts") }
+            mailbox(SampleData.googleID).undoDelay = 30
+            all.perform(.archive, on: [row])
+            let undo = app.toast?.action
+            all.open(other)
+            undo?()
+            check(all.entries.contains { $0.id == row.id }, "an archive can still be undone after opening another account's conversation")
+            app.switchAccount(to: SampleData.iCloudID)
+            check(all.isListing && session.id == SampleData.iCloudID, "switching with a conversation open goes back to All Inboxes")
+            // A folder is one account's, so choosing one leaves the list, and switching then goes from inbox to inbox.
+            all.hide()
+            app.switchAccount(to: SampleData.googleID)
+            check(!all.isShowing && all.isAvailable && app.mailListTitle == mail.listTitle, "from an account's own folder, switching shows the other account's")
+            let reopened = AllInboxes(accounts: app.accounts)
+            reopened.restore()
+            check(reopened.isShowing, "and with All Inboxes on, PMail opens to it the next time")
+            all.show()
+            wait("All Inboxes again") { !all.isLoading && !all.entries.isEmpty }
         }
         step {
             // A new message asks who it's from, until told not to.

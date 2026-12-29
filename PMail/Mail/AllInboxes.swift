@@ -9,8 +9,6 @@ import PMailKit
 final class AllInboxes {
     /// Whether the list is offered at all; off until someone turns it on.
     static let enabledKey = "CombinedInbox"
-    /// Whether it was showing when PMail last quit.
-    private static let showingKey = "ShowsAllInboxes"
     /// The account new messages go from while All Inboxes is on, once someone has said not to ask again.
     private static let senderKey = "CombinedInboxSender"
 
@@ -61,10 +59,8 @@ final class AllInboxes {
         if on { show() } else { hide() }
     }
 
-    /// As PMail opens: All Inboxes again, if that's what was showing.
-    func restore() {
-        if accounts.defaults.bool(forKey: Self.showingKey) { show() }
-    }
+    /// As PMail opens: All Inboxes, wherever it was left, as one account's mail opens to its inbox.
+    func restore() { show() }
 
     /// Shows every account's inbox in the list.
     func show() {
@@ -76,19 +72,17 @@ final class AllInboxes {
         checkedIDs = []
         pageIndex = 0
         isShowing = true
-        accounts.defaults.set(true, forKey: Self.showingKey)
         inbox.setAccounts(accounts.accounts.map(\.id))
         problems = [:]
         loadAll()
     }
 
-    /// Goes back to one account at a time.
+    /// Goes to one account's own mail: one of its folders was chosen, or All Inboxes was turned off.
     func hide() {
         guard isShowing else { return }
         isShowing = false
         activeSearch = nil
         checkedIDs = []
-        accounts.defaults.set(false, forKey: Self.showingKey)
     }
 
     /// An account was added or signed in again (its services are new, so its inbox loads again), or removed. With one left,

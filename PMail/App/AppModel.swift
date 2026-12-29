@@ -311,23 +311,20 @@ final class AppModel {
         current?.activate()
     }
 
-    /// Shows one account: its mail rather than All Inboxes, or its calendar or contacts, leaving Mail's list as it is.
+    /// Shows another account. All Inboxes stays if it's showing, with its search, and the account's folders, calendar and
+    /// contacts go with it; choosing one of the folders is what leaves it.
     func switchAccount(to id: UUID) {
-        if allInboxes.isShowing {
-            if module == .mail {
-                if allInboxes.activeSearch != nil { searchText = "" }
-                allInboxes.hide()
-            } else if accounts.currentID != id {
-                current?.mail.closeConversation()
-            }
-        }
-        makeCurrent(id)
+        guard accounts.currentID != id else { return }
+        // A conversation open over All Inboxes is the account's being left.
+        if allInboxes.isShowing { current?.mail.closeConversation() }
+        makeCurrent(id, keepingSearch: allInboxes.isShowing && module == .mail)
     }
 
     /// Makes an account the one whose mail, calendar and contacts show, under All Inboxes if that's showing.
     func makeCurrent(_ id: UUID, keepingSearch: Bool = false) {
         guard accounts.currentID != id else { return }
-        current?.mail.flushPendingActions()
+        // All Inboxes still offers Undo for the account being left, so what waits for it waits its time out.
+        if !allInboxes.isShowing { current?.mail.flushPendingActions() }
         accounts.switchTo(id)
         if !keepingSearch { searchText = "" }
         current?.activate()
