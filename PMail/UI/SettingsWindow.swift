@@ -173,7 +173,8 @@ private struct GeneralSettings: View {
     }
 }
 
-/// Mail: Undo Send, adding the people written to to contacts, and sorting inboxes into categories.
+/// Mail: Undo Send, adding the people written to to contacts, the combined inbox and who new messages are from while it's
+/// on, and sorting inboxes into categories.
 private struct MailSettings: View {
     let app: AppModel
     @AppStorage(UndoSend.key) private var undoSeconds = UndoSend.standard
@@ -188,6 +189,7 @@ private struct MailSettings: View {
                 }
                 Toggle("Add people I write to to Contacts", isOn: $addsPeople)
             }
+            combinedInbox
             Section("Inbox categories") {
                 Toggle("Sort the inbox into categories", isOn: Binding(get: { sortsCategories }, set: { on in
                     sortsCategories = on
@@ -196,6 +198,33 @@ private struct MailSettings: View {
             }
         }
         .settingsPane()
+    }
+
+    /// The combined inbox's switch, and the account new messages go from while it's on: asked for each time, or one, which
+    /// "Don't ask again" also sets.
+    private var combinedInbox: some View {
+        let list = app.allInboxes
+        return Section {
+            Toggle(isOn: Binding(get: { list.isEnabled }, set: { list.setEnabled($0) })) {
+                Text("Show all inboxes together")
+                Text("Adds All Inboxes to the top of the sidebar, with every account’s mail in one list.")
+            }
+            if list.isAvailable {
+                Picker("Send new messages from", selection: Binding(get: { list.rememberedSender }, set: { list.rememberSender($0) })) {
+                    Text("Ask every time").tag(UUID?.none)
+                    ForEach(app.accounts.accounts) { account in Text(account.email).tag(Optional(account.id)) }
+                }
+            }
+        } header: {
+            Text("Combined inbox")
+        } footer: {
+            if list.isEnabled {
+                Text(list.isAvailable ? "Replies always go from the account the message came to." : "All Inboxes appears once PMail has two accounts.")
+                    .font(.pm(11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 }
 
@@ -481,7 +510,7 @@ struct ShortcutsView: View {
     private let groups: [ShortcutGroup] = [
         ShortcutGroup(name: "Anywhere", symbol: "command", palette: .violet, shortcuts: [
             ("⌘N", "New message"), ("⌥⌘N", "New event"), ("⌘1  ⌘2  ⌘3", "Mail, Calendar, Contacts"), ("⌘F or /", "Search"),
-            ("⌃⌘1…9", "Switch account"), ("⌃⌘S", "Hide or show the sidebar"), ("⇧⌘N", "Refresh"),
+            ("⌃⌘1…9", "Switch account"), ("⌃⌘0", "All Inboxes, if it’s on"), ("⌃⌘S", "Hide or show the sidebar"), ("⇧⌘N", "Refresh"),
         ]),
         ShortcutGroup(name: "Mail", symbol: "envelope.fill", palette: .blue, shortcuts: [
             ("C", "Compose"), ("E", "Archive"), ("#", "Delete"), ("!", "Report spam"), ("S", "Star or unstar"), ("R", "Reply"),

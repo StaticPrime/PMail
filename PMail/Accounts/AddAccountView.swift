@@ -356,14 +356,23 @@ private struct OtherAccountSignIn: View {
             }
             if let error { Text(error).font(.pm(12.5)).foregroundStyle(Theme.danger).multilineTextAlignment(.center).frame(maxWidth: 520).textSelection(.enabled) }
         }
-        .onChange(of: step, initial: true) {
-            height = switch step {
-            case .settings: 680
-            case .found: 520
-            case .provider: 480
-            case .address, .lookingUp: 420
-            }
+        .onChange(of: fittingHeight, initial: true) { height = fittingHeight }
+    }
+
+    private var fittingHeight: CGFloat {
+        switch step {
+        case .settings: 680
+        case .found: foundAppPassword == nil ? 520 : 640
+        case .provider: 480
+        case .address, .lookingUp: ServerPresets.appPassword(forEmail: address) == nil ? 420 : 490
         }
+    }
+
+    /// The app password the servers found need, where the first step couldn't tell from the address (a company's own domain
+    /// at Yahoo, say) or the password typed there wasn't accepted.
+    private var foundAppPassword: ServerPresets.AppPassword? {
+        guard ServerPresets.appPassword(forEmail: address) == nil || error != nil else { return nil }
+        return ServerPresets.appPassword(forServer: incomingHost)
     }
 
     private var address: String { email.trimmingCharacters(in: .whitespaces) }
@@ -383,6 +392,7 @@ private struct OtherAccountSignIn: View {
             .formStyle(.grouped)
             .frame(height: 180)
             .disabled(step == .lookingUp)
+            if let needed = ServerPresets.appPassword(forEmail: address) { AppPasswordNote(needed: needed) }
             if step == .lookingUp {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -472,6 +482,10 @@ private struct OtherAccountSignIn: View {
                      : "Calendar and contacts: \(found.calendarServer?.host ?? found.contactsServer?.host ?? "")")
             }
             .font(.pm(12)).foregroundStyle(Theme.textSecondary)
+            if let needed = foundAppPassword {
+                AppPasswordNote(needed: needed)
+                SecureField("App password", text: $password).textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+            }
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 Button("Edit Settings") { step = .settings(notFound: false) }.buttonStyle(.link)
@@ -533,6 +547,7 @@ private struct OtherAccountSignIn: View {
                 Text("PMail couldn’t find the settings for \(domain). Enter them below; your mail provider’s help pages list them.")
                     .font(.pm(12.5)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).frame(maxWidth: 520)
             }
+            if let needed = ServerPresets.appPassword(forServer: incomingHost) { AppPasswordNote(needed: needed) }
             Form {
                 Section {
                     TextField("Your name", text: $name)
@@ -631,9 +646,28 @@ private struct OtherAccountSignIn: View {
                 done()
             } catch {
                 isWorking = false
-                self.error = AccountCheck.explain(error, kind: .other)
+                self.error = AccountCheck.explain(error, kind: .other, appPassword: ServerPresets.appPassword(forServer: incoming.host))
             }
         }
+    }
+}
+
+/// A provider that turns down the account's own password in other mail apps: what it needs instead, and where to make one.
+private struct AppPasswordNote: View {
+    let needed: ServerPresets.AppPassword
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            IconTile(symbol: "key.fill", palette: .amber, size: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(needed.provider) needs an app password here, not the one you sign in to its website with.")
+                    .font(.pm(12.5)).foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link("Make one on \(needed.provider)’s security page", destination: needed.page).font(.pm(12.5))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
     }
 }
 
@@ -690,9 +724,12 @@ enum AccountCheck {
         if account.calendarServer != nil { _ = try await services.calendar.loadCalendars() }
     }
 
-    static func explain(_ error: Error, kind: AccountKind) -> String {
+    static func explain(_ error: Error, kind: AccountKind, appPassword: ServerPresets.AppPassword? = nil) -> String {
         let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         if (error as? PMailError)?.needsSignIn == true {
+            if let appPassword {
+                return "\(appPassword.provider) didn’t accept the password. It has to be an app password made for PMail. (\(reason))"
+            }
             return kind == .icloud ? "iCloud didn’t accept the address and app-specific password. Check both, or make a new app-specific password. (\(reason))"
                 : "The server didn’t accept the user name and password. (\(reason))"
         }

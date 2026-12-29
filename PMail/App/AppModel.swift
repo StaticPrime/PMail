@@ -57,6 +57,8 @@ final class AppModel {
         /// A file's events, to import into one of the account's calendars.
         case importEvents(ImportedEvents)
         case shortcuts
+        /// Which account a new message goes from, while All Inboxes is on.
+        case chooseSender(NewMessage)
         /// Whether to work with HealthyPaws.
         case healthyPaws
 
@@ -70,6 +72,7 @@ final class AppModel {
             case let .subscribeToCalendar(kind): kind == .person ? "subscribe-person" : "subscribe-address"
             case let .importEvents(file): "import-\(file.id)"
             case .shortcuts: "shortcuts"
+            case let .chooseSender(message): "sender-\(message.id)"
             case .healthyPaws: "healthypaws"
             }
         }
@@ -86,6 +89,8 @@ final class AppModel {
     }
 
     let accounts: AccountsController
+    /// Every account's inbox in one list, for people who turn it on.
+    let allInboxes: AllInboxes
     let oauth: OAuthConfiguration
     /// The calendar Settings ▸ Calendar shows next, when asked from a calendar's ⋯ menu.
     var calendarSettingsTarget: CalendarSettingsTarget?
@@ -115,10 +120,12 @@ final class AppModel {
 
     init(accounts: AccountsController, oauth: OAuthConfiguration) {
         self.accounts = accounts
+        allInboxes = AllInboxes(accounts: accounts)
         self.oauth = oauth
         let defaults = accounts.defaults
         showsAllCalendars = defaults.object(forKey: Self.showsAllCalendarsKey) == nil ? Self.showsAllCalendarsUntilSet
                                                                                       : defaults.bool(forKey: Self.showsAllCalendarsKey)
+        allInboxes.app = self
     }
 
     /// Every account's calendars show until the person says otherwise, apart from in sample runs (the self-test and
@@ -175,22 +182,52 @@ final class AppModel {
 
     // MARK: Compose
 
-    /// Opens a new message, optionally addressed already.
+    /// What a new message starts with.
+    struct NewMessage: Identifiable {
+        let id = UUID()
+        var to: [MailAddress] = []
+        var cc: [MailAddress] = []
+        var subject = ""
+        var body = ""
+    }
+
+    /// Opens a new message, optionally addressed already. With All Inboxes on, no one account is the obvious one to write
+    /// from, so it asks first (and returns nil), unless one was remembered with "Don't ask again".
     @discardableResult
-    func compose(to: [MailAddress] = [], subject: String = "", body: String = "") -> ComposeModel? {
-        guard let session = current else {
+    func compose(to: [MailAddress] = [], cc: [MailAddress] = [], subject: String = "", body: String = "") -> ComposeModel? {
+        guard current != nil else {
             sheet = .addAccount(nil)
             return nil
         }
+        let message = NewMessage(to: to, cc: cc, subject: subject, body: body)
+        if let sender = allInboxes.newMessageSender { return compose(message, from: sender) }
+        if sheet == nil {
+            sheet = .chooseSender(message)
+        } else {
+            // Not over another sheet (a mailto: link clicked while an event is being edited, say).
+            Task {
+                while sheet != nil { try? await Task.sleep(for: .milliseconds(300)) }
+                sheet = .chooseSender(message)
+            }
+        }
+        return nil
+    }
+
+    /// Opens a new message from an account.
+    @discardableResult
+    func compose(_ message: NewMessage, from session: AccountSession) -> ComposeModel {
+        // The account may not have been shown yet; its contacts are suggested as the message is addressed.
+        session.activate()
         let model = ComposeModel(app: self, session: session)
-        model.to = to
-        model.subject = subject
-        if !body.isEmpty { model.setPlainBody(body) }
+        model.to = message.to
+        model.cc = message.cc
+        model.subject = message.subject
+        if !message.body.isEmpty { model.setPlainBody(message.body) }
         open(model)
         return model
     }
 
-    /// Opens a reply, reply-all or forward to a message.
+    /// Opens a reply, reply-all or forward to a message, always from the account the message came to.
     func reply(to message: MailMessage, kind: ReplyBuilder.Kind, in session: AccountSession) {
         let model = ComposeModel(app: self, session: session)
         model.startReply(to: message, kind: kind)
@@ -219,7 +256,40 @@ final class AppModel {
     /// Opens a compose window for a `mailto:` link.
     func handleMailto(_ url: URL) {
         guard let fields = MailtoLink(url: url) else { return }
-        compose(to: fields.to, subject: fields.subject, body: fields.body)?.cc = fields.cc
+        compose(to: fields.to, cc: fields.cc, subject: fields.subject, body: fields.body)
+    }
+
+    // MARK: What Mail lists
+
+    /// The title of the list showing: All Inboxes, or the account's folder or search.
+    var mailListTitle: String { allInboxes.isShowing ? allInboxes.title : current?.mail.listTitle ?? "" }
+
+    /// The unread count on Mail in the sidebar: every account's with All Inboxes, else the account's.
+    var mailUnread: Int {
+        let current = current?.mail.unreadInbox ?? 0
+        return allInboxes.isShowing ? sync?.totalUnread ?? current : current
+    }
+
+    /// Searches what's showing: every account from All Inboxes, else the account's mail.
+    func searchMail(_ text: String) {
+        if allInboxes.isShowing { allInboxes.search(text) } else { current?.mail.search(text) }
+    }
+
+    func clearMailSearch() {
+        if allInboxes.isShowing { allInboxes.clearSearch() } else { current?.mail.clearSearch() }
+    }
+
+    /// Whether there's a conversation after (-1) or before (+1) the open one in the list it was opened from.
+    func hasNeighbor(_ offset: Int) -> Bool {
+        allInboxes.isShowing ? allInboxes.neighbor(offset) != nil : current?.mail.neighbor(offset) != nil
+    }
+
+    func openNeighbor(_ offset: Int) {
+        if allInboxes.isShowing {
+            if let entry = allInboxes.neighbor(offset) { allInboxes.open(entry) }
+        } else if let mail = current?.mail, let conversation = mail.neighbor(offset) {
+            mail.open(conversation)
+        }
     }
 
     // MARK: Switching
@@ -235,16 +305,31 @@ final class AppModel {
         composers.removeAll { $0.session.id == id }
         accounts.remove(id)
         searchText = ""
+        allInboxes.accountChanged(id)
         // Its calendars go from beside the others' too.
         for session in accounts.sessions.values { session.calendar.otherAccountsChanged() }
         current?.activate()
     }
 
+    /// Shows one account: its mail rather than All Inboxes, or its calendar or contacts, leaving Mail's list as it is.
     func switchAccount(to id: UUID) {
+        if allInboxes.isShowing {
+            if module == .mail {
+                if allInboxes.activeSearch != nil { searchText = "" }
+                allInboxes.hide()
+            } else if accounts.currentID != id {
+                current?.mail.closeConversation()
+            }
+        }
+        makeCurrent(id)
+    }
+
+    /// Makes an account the one whose mail, calendar and contacts show, under All Inboxes if that's showing.
+    func makeCurrent(_ id: UUID, keepingSearch: Bool = false) {
         guard accounts.currentID != id else { return }
         current?.mail.flushPendingActions()
         accounts.switchTo(id)
-        searchText = ""
+        if !keepingSearch { searchText = "" }
         current?.activate()
         current?.calendar.becameCurrent()
         sync?.accountChanged()
@@ -254,7 +339,7 @@ final class AppModel {
     func openConversation(_ message: MessageSummary, in accountID: UUID) {
         (NSApp.delegate as? AppDelegate)?.showMainWindow(nil)
         NSApp.activate()
-        switchAccount(to: accountID)
+        makeCurrent(accountID)
         show(.mail)
         guard let mail = current?.mail else { return }
         if mail.currentFolder?.role != .inbox, let inbox = mail.inbox { mail.select(folderID: inbox.id) }

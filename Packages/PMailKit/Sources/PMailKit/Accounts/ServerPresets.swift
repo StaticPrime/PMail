@@ -78,6 +78,27 @@ public enum ServerPresets {
         return nil
     }
 
+    /// A provider that lets other mail apps in only with an app password: one made for the app on the provider's site, in
+    /// place of the account's own password.
+    public struct AppPassword: Sendable, Hashable {
+        /// The provider's name, as people know it.
+        public var provider: String
+        /// The page to make one on.
+        public var page: URL
+    }
+
+    /// Whether an address's provider needs an app password, by the address's domain.
+    public static func appPassword(forEmail email: String) -> AppPassword? {
+        guard let domain = domain(of: email) else { return nil }
+        return knownProviders.first { $0.domains.contains(domain) }?.appPassword
+    }
+
+    /// Whether the provider that runs a mail server needs an app password (for addresses on other domains it handles).
+    public static func appPassword(forServer host: String) -> AppPassword? {
+        let host = host.trimmingCharacters(in: .whitespaces).lowercased()
+        return knownProviders.first { [$0.imap, $0.pop, $0.smtp].contains(host) }?.appPassword
+    }
+
     private static func settings(of provider: Provider, email: String) -> FoundMailSettings {
         let imap = ServerSettings(mailProtocol: .imap, host: provider.imap, security: .tls, username: email)
         let pop = provider.pop.map { ServerSettings(mailProtocol: .pop3, host: $0, security: .tls, username: email) }
@@ -99,6 +120,8 @@ public enum ServerPresets {
         var smtpSecurity: ConnectionSecurity
         /// The names its mail exchangers end in, for companies' own domains it handles.
         var exchangers: [String] = []
+        /// Set where other mail apps need an app password. (iCloud's sign-in asks for its own.)
+        var appPassword: AppPassword?
     }
 
     /// Providers' servers for companies' own domains, where those differ from their own addresses' servers.
@@ -111,10 +134,13 @@ public enum ServerPresets {
 
     private static let knownProviders: [Provider] = [
         Provider(domains: ["yahoo.com", "ymail.com", "rocketmail.com"], imap: "imap.mail.yahoo.com", pop: "pop.mail.yahoo.com",
-                 smtp: "smtp.mail.yahoo.com", smtpSecurity: .tls, exchangers: ["yahoodns.net"]),
-        Provider(domains: ["aol.com"], imap: "imap.aol.com", pop: "pop.aol.com", smtp: "smtp.aol.com", smtpSecurity: .tls),
+                 smtp: "smtp.mail.yahoo.com", smtpSecurity: .tls, exchangers: ["yahoodns.net"],
+                 appPassword: AppPassword(provider: "Yahoo", page: URL(string: "https://login.yahoo.com/account/security")!)),
+        Provider(domains: ["aol.com"], imap: "imap.aol.com", pop: "pop.aol.com", smtp: "smtp.aol.com", smtpSecurity: .tls,
+                 appPassword: AppPassword(provider: "AOL", page: URL(string: "https://login.aol.com/account/security")!)),
         Provider(domains: ["fastmail.com", "fastmail.fm"], imap: "imap.fastmail.com", pop: "pop.fastmail.com",
-                 smtp: "smtp.fastmail.com", smtpSecurity: .tls, exchangers: ["messagingengine.com"]),
+                 smtp: "smtp.fastmail.com", smtpSecurity: .tls, exchangers: ["messagingengine.com"],
+                 appPassword: AppPassword(provider: "Fastmail", page: URL(string: "https://app.fastmail.com/settings/security")!)),
         Provider(domains: ["zoho.com", "zohomail.com"], imap: "imap.zoho.com", pop: "pop.zoho.com", smtp: "smtp.zoho.com",
                  smtpSecurity: .tls),
         Provider(domains: ["gmx.com", "gmx.net", "gmx.de"], imap: "imap.gmx.com", pop: "pop.gmx.com", smtp: "mail.gmx.com",

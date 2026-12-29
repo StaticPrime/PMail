@@ -85,8 +85,8 @@ extension IMAPMailService {
         if !places.isEmpty {
             let placed = try await withClient { client in try await self.placedSummaries(Array(places), label: label, client: client) }
             if !placed.gone.isEmpty { await labelBook.dropPlaces(placed.gone.map(\.rawValue), forLabel: label) }
-            let words = IMAPSearchKey.words(in: query)
-            for summary in placed.found where query.isEmpty || Self.summary(summary, matches: words) {
+            let wanted = MailQuery(query)
+            for summary in placed.found where query.isEmpty || wanted.matches(summary) {
                 entries.append(LabelEntry(date: summary.date, source: .found(summary)))
             }
             placedKeys = Set(placed.found.compactMap { LabelBook.key(forMessageID: $0.messageIDHeader) })
@@ -97,9 +97,9 @@ extension IMAPMailService {
             entries += assigned.map { LabelEntry(date: $0.date, source: .messageID($0.key)) }
         } else if !assigned.isEmpty {
             // A search looks the newest of them up and keeps the ones that match.
-            let words = IMAPSearchKey.words(in: query)
+            let wanted = MailQuery(query)
             for summary in try await findMessages(withMessageIDs: assigned.prefix(Self.labelLookupLimit).map(\.key))
-            where Self.summary(summary, matches: words) {
+            where wanted.matches(summary) {
                 entries.append(LabelEntry(date: summary.date, source: .found(summary)))
             }
         }
@@ -262,19 +262,6 @@ extension IMAPMailService {
         entries.enumerated().sorted { first, second in
             first.element.date != second.element.date ? first.element.date > second.element.date : first.offset < second.offset
         }.map(\.element)
-    }
-
-    /// Whether a message's subject, people or snippet hold every word, ignoring case and accents.
-    static func summary(_ summary: MessageSummary, matches words: [String]) -> Bool {
-        func folded(_ text: String) -> String {
-            text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-        }
-        var fields = [summary.subject, summary.snippet]
-        for address in [summary.from].compactMap({ $0 }) + summary.to + summary.cc {
-            fields += [address.name ?? "", address.email]
-        }
-        let haystack = folded(fields.joined(separator: " "))
-        return words.allSatisfy { haystack.contains(folded($0)) }
     }
 
     // MARK: Labeling messages

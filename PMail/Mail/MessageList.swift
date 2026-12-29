@@ -296,18 +296,24 @@ private struct InboxTabButton: View {
 /// type; read ones quieter. Hovering shows quick actions, on a soft highlight.
 struct MessageRow: View {
     let app: AppModel
+    /// The mail of the account the conversation is in.
     let mail: MailViewModel
     let conversation: Conversation
+    /// The conversation's row in All Inboxes, when that's the list it's in: ticked and opened there, and marked with its
+    /// account.
+    var entry: CombinedInbox.Entry?
     @State private var hovering = false
 
     var body: some View {
-        let checked = mail.checkedIDs.contains(conversation.id)
+        let checked = entry.map { app.allInboxes.checkedIDs.contains($0.id) } ?? mail.checkedIDs.contains(conversation.id)
         let unread = conversation.isUnread
         let weight: Font.Weight = unread ? .semibold : .regular
         let ink = unread ? Theme.textPrimary : Theme.textSecondary
         HStack(spacing: 0) {
-            CheckBox(isOn: checked, help: checked ? "Deselect" : "Select") { mail.toggleChecked(conversation.id) }
-                .padding(.leading, 12)
+            CheckBox(isOn: checked, help: checked ? "Deselect" : "Select") {
+                if let entry { app.allInboxes.toggleChecked(entry.id) } else { mail.toggleChecked(conversation.id) }
+            }
+            .padding(.leading, 12)
             if mail.capabilities.canStar, !mail.showsDrafts, !mail.showsTrash {
                 Button {
                     mail.perform(conversation.isStarred ? .unstar : .star, on: [conversation])
@@ -322,8 +328,8 @@ struct MessageRow: View {
                 .help(conversation.isStarred ? "Starred" : "Not starred")
                 .accessibilityLabel(conversation.isStarred ? "Remove star" : "Add star")
             }
-            if mail.capabilities.canMarkImportant {
-                // Marked only when it's important.
+            if mail.capabilities.canMarkImportant || entry != nil && app.allInboxes.marksImportant {
+                // Marked only when it's important. In All Inboxes, accounts without the marker leave its room, so the rows line up.
                 ZStack {
                     if conversation.isImportant {
                         Image(systemName: "chevron.right.2")
@@ -333,6 +339,12 @@ struct MessageRow: View {
                     }
                 }
                 .frame(width: 22)
+            }
+            if entry != nil {
+                AccountAvatar(account: mail.account, size: 20)
+                    .padding(.leading, 6)
+                    .help(mail.account.email)
+                    .accessibilityHidden(true)
             }
             HStack(spacing: 4) {
                 Text(senders)
@@ -405,13 +417,30 @@ struct MessageRow: View {
             Rectangle().fill(Theme.divider.opacity(0.6)).frame(height: 0.5).padding(.horizontal, 20)
         }
         .contentShape(Rectangle())
-        .onTapGesture { mail.open(conversation) }
+        .onTapGesture { open() }
         .onHover { hovering = $0 }
-        .draggable(conversation.id)
-        .contextMenu { RowMenu(app: app, mail: mail, conversation: conversation) }
+        // In All Inboxes, not an ID the sidebar's folders take: they're one account's, and this may be another's.
+        .draggable(entry?.id ?? conversation.id)
+        .contextMenu {
+            if let entry, checked, app.allInboxes.byAccount(app.allInboxes.checkedEntries).count > 1 {
+                CombinedRowMenu(app: app, entry: entry)
+            } else {
+                RowMenu(app: app, mail: mail, conversation: conversation, targets: targets(checked: checked), open: open)
+            }
+        }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(unread ? "Unread, " : "")\(senders), \(conversation.subject), \(conversation.snippet), \(mail.formatting.listDate(conversation.date))")
+        .accessibilityLabel("\(unread ? "Unread, " : "")\(senders), \(conversation.subject), \(conversation.snippet), \(mail.formatting.listDate(conversation.date))\(entry == nil ? "" : ", in \(mail.account.email)")")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private func open() {
+        if let entry { app.allInboxes.open(entry) } else { mail.open(conversation) }
+    }
+
+    /// What the right-click menu acts on: every ticked conversation from a ticked row, else this one.
+    private func targets(checked: Bool) -> [Conversation] {
+        guard checked else { return [conversation] }
+        return entry == nil ? mail.checkedConversations : app.allInboxes.checkedEntries.map(\.conversation)
     }
 
     private var senders: String {
@@ -493,14 +522,15 @@ private struct RowMenu: View {
     let app: AppModel
     let mail: MailViewModel
     let conversation: Conversation
+    let targets: [Conversation]
+    let open: () -> Void
 
     var body: some View {
-        let targets = mail.checkedIDs.contains(conversation.id) ? mail.checkedConversations : [conversation]
         if mail.showsDrafts {
-            Button("Edit Draft") { mail.open(conversation) }
+            Button("Edit Draft", action: open)
             Button(targets.count == 1 ? "Discard Draft" : "Discard \(targets.count) Drafts") { mail.discardDrafts(targets) }
         } else {
-            Button("Open") { mail.open(conversation) }
+            Button("Open", action: open)
             Divider()
             if mail.selectedFolderID == Snooze.folderID {
                 Button("Unsnooze") { for item in targets { mail.unsnooze(item) } }
@@ -548,8 +578,9 @@ private struct RowMenu: View {
 }
 
 /// What an empty list says, under the folder's icon on a tile.
-private struct EmptyListState: View {
-    let mail: MailViewModel
+struct EmptyListNote: View {
+    let symbol: String
+    let message: String
 
     var body: some View {
         VStack(spacing: 14) {
@@ -564,6 +595,12 @@ private struct EmptyListState: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 24)
     }
+}
+
+private struct EmptyListState: View {
+    let mail: MailViewModel
+
+    var body: some View { EmptyListNote(symbol: symbol, message: message) }
 
     private var symbol: String {
         if mail.activeSearch != nil { return "magnifyingglass" }

@@ -3,19 +3,21 @@ import PMailKit
 import SwiftUI
 
 /// Mail: the sidebar with Compose and the folders, the folder (or the search) as the page's title, and the list or
-/// the open conversation on its panel. Mail has no controls in the header: the list's toolbar acts on the rows under it,
-/// so it stays on the panel with them.
+/// the open conversation on its panel. The list is the account's, or every account's in All Inboxes. Mail has no controls
+/// in the header: the list's toolbar acts on the rows under it, so it stays on the panel with them.
 struct MailScreen: View {
     let app: AppModel
     let session: AccountSession
     let mail: MailViewModel
 
     var body: some View {
-        ModuleFrame(app: app, title: mail.listTitle) {
+        ModuleFrame(app: app, title: app.mailListTitle) {
             MailSidebar(app: app, mail: mail)
         } content: {
             VStack(spacing: 0) {
-                if mail.needsSignIn {
+                if app.allInboxes.isListing {
+                    AllInboxesBanners(app: app)
+                } else if mail.needsSignIn {
                     Banner(text: "\(session.account.email) needs to be signed in again.", symbol: "person.crop.circle.badge.exclamationmark",
                            actionTitle: "Sign In…") { app.sheet = .addAccount(session.account.kind) }
                 } else if mail.isOffline {
@@ -23,12 +25,30 @@ struct MailScreen: View {
                 }
                 if mail.openConversation != nil {
                     ConversationView(app: app, session: session, mail: mail)
+                } else if app.allInboxes.isShowing {
+                    AllInboxesList(app: app)
                 } else {
                     MessageList(app: app, mail: mail)
                 }
             }
         }
-        .sheet(item: Binding(get: { mail.labelEditor }, set: { mail.labelEditor = $0 })) { editing in
+        .mailQuestions(mail)
+        .background {
+            // In All Inboxes, labeling or reporting another account's mail asks here too.
+            if app.allInboxes.isShowing {
+                ForEach(app.accounts.accounts.filter { $0.id != session.id }) { account in
+                    if let other = app.accounts.session(for: account.id) { Color.clear.mailQuestions(other.mail) }
+                }
+            }
+        }
+    }
+}
+
+private extension View {
+    /// What an account's mail asks about over its list: a label being made or changed, and whether reporting spam blocks
+    /// the sender too.
+    func mailQuestions(_ mail: MailViewModel) -> some View {
+        sheet(item: Binding(get: { mail.labelEditor }, set: { mail.labelEditor = $0 })) { editing in
             LabelEditorView(mail: mail, editing: editing)
         }
         .confirmationDialog("Report spam", isPresented: Binding(get: { mail.spamReport != nil }, set: { if !$0 { mail.spamReport = nil } }),
@@ -69,6 +89,13 @@ struct MailSidebar: View {
             if expanded {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        if app.allInboxes.isAvailable {
+                            let unread = app.sync?.totalUnread ?? 0
+                            SidebarRow(title: "All Inboxes", symbol: "tray.full", isSelected: app.allInboxes.isShowing, isBold: unread > 0,
+                                       trailing: { if unread > 0 { Text(unread.formatted()) } }) { app.allInboxes.show() }
+                            // The folders under it are one account's.
+                            sectionHeader(mail.account.email)
+                        }
                         ForEach(mail.primaryFolders) { folder in folderRow(folder) }
                         if !mail.moreFolders.isEmpty || mail.showsAllMail {
                             SidebarRow(title: mail.showsMoreFolders ? "Less" : "More",
@@ -77,9 +104,7 @@ struct MailSidebar: View {
                             }
                             if mail.showsMoreFolders {
                                 if mail.showsAllMail {
-                                    SidebarRow(title: "All Mail", symbol: "tray.2", isSelected: mail.selectedFolderID == nil && mail.activeSearch == nil) {
-                                        mail.select(folderID: nil)
-                                    }
+                                    SidebarRow(title: "All Mail", symbol: "tray.2", isSelected: isChosen(nil)) { choose(nil) }
                                 }
                                 ForEach(mail.moreFolders) { folder in folderRow(folder) }
                             }
@@ -115,12 +140,17 @@ struct MailSidebar: View {
                 .scrollIndicators(.never)
             } else {
                 VStack(spacing: 6) {
+                    if app.allInboxes.isAvailable {
+                        IconButton(symbol: "tray.full", help: "All Inboxes", size: 40, iconSize: 16, tint: Theme.onBackdrop) { app.allInboxes.show() }
+                            .background(Circle().fill(.white.opacity(app.allInboxes.isShowing ? 0.18 : 0)))
+                            .accessibilityAddTraits(app.allInboxes.isShowing ? .isSelected : [])
+                    }
                     ForEach(mail.primaryFolders) { folder in
-                        let selected = mail.selectedFolderID == folder.id && mail.activeSearch == nil
+                        let selected = isChosen(folder.id)
                         // White on the dark panel, the chosen one on frosted glass (white on it reads at 4:1 or better).
                         IconButton(symbol: mail.symbol(for: folder), help: mail.displayName(for: folder), size: 40, iconSize: 16,
                                    tint: Theme.onBackdrop) {
-                            mail.select(folderID: folder.id)
+                            choose(folder.id)
                         }
                         .background(Circle().fill(.white.opacity(selected ? 0.18 : 0)))
                         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -140,6 +170,17 @@ struct MailSidebar: View {
         }
     }
 
+    /// Whether a folder (nil for All Mail) is what's listed.
+    private func isChosen(_ folderID: String?) -> Bool {
+        mail.selectedFolderID == folderID && mail.activeSearch == nil && !app.allInboxes.isShowing
+    }
+
+    /// Lists one of the account's folders, leaving All Inboxes if that was showing.
+    private func choose(_ folderID: String?) {
+        app.allInboxes.hide()
+        mail.select(folderID: folderID)
+    }
+
     private func sectionHeader(_ title: String, @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
         HStack {
             Text(title)
@@ -156,7 +197,7 @@ struct MailSidebar: View {
     }
 
     private func folderRow(_ folder: MailFolder, depth: Int = 0) -> some View {
-        let selected = mail.selectedFolderID == folder.id && mail.activeSearch == nil
+        let selected = isChosen(folder.id)
         // One count at most: the inbox's unread mail, and the Outbox's while mail waits there to go.
         let count = switch folder.role {
         case .inbox?: folder.unreadCount
@@ -168,7 +209,7 @@ struct MailSidebar: View {
                           trailing: {
                               if count > 0 { Text(count.formatted()) }
                           }) {
-            mail.select(folderID: folder.id)
+            choose(folder.id)
         }
         .padding(.leading, CGFloat(depth) * 14)
         .opacity(folder.isSelectable ? 1 : 0.7)

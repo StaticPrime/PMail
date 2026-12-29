@@ -95,6 +95,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             case ("e", false): act(.archive)
             case ("#", _): act(.trash)
             case ("!", _): act(.markSpam)
+            case ("s", false) where app.allInboxes.isListing: pmToggleStar(nil)
             case ("s", false):
                 if let target = mail.targetConversations.first { mail.perform(target.isStarred ? .unstar : .star, on: [target]) }
             case ("I", true): act(.markRead)
@@ -103,8 +104,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             case ("a", false): reply(.replyAll)
             case ("f", false): reply(.forward)
             case ("u", false): if mail.openConversation != nil { mail.closeConversation() }
-            case ("j", false): if let next = mail.neighbor(1) { mail.open(next) }
-            case ("k", false): if let previous = mail.neighbor(-1) { mail.open(previous) }
+            case ("j", false): app.openNeighbor(1)
+            case ("k", false): app.openNeighbor(-1)
             default: return false
             }
             return true
@@ -129,7 +130,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         }
     }
 
+    /// All Inboxes' ticked rows, while that's the list showing (nil while one account's mail is).
+    private var combinedTargets: [CombinedInbox.Entry]? { app.allInboxes.isListing ? app.allInboxes.checkedEntries : nil }
+
     private func act(_ action: MailAction) {
+        if let targets = combinedTargets {
+            guard !targets.isEmpty else { return }
+            switch action {
+            case .markSpam: app.allInboxes.reportSpam(targets)
+            // Folders are one account's.
+            case .move: break
+            default: app.allInboxes.perform(action, on: targets)
+            }
+            return
+        }
         guard let mail = app.current?.mail else { return }
         let targets = mail.targetConversations
         guard !targets.isEmpty else { return }
@@ -195,6 +209,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         app.switchAccount(to: id)
     }
 
+    @objc func pmAllInboxes(_ sender: Any?) {
+        app.show(.mail)
+        app.allInboxes.show()
+    }
+
     @objc func pmShowModule(_ sender: NSMenuItem) {
         guard let module = AppModel.Module.allCases[safe: sender.tag] else { return }
         app.show(module)
@@ -218,7 +237,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func pmRefresh(_ sender: Any?) {
         guard let session = app.current else { return }
         switch app.module {
-        case .mail: session.mail.refresh()
+        case .mail: if app.allInboxes.isShowing { app.allInboxes.refresh() } else { session.mail.refresh() }
         case .calendar: session.calendar.reload()
         case .contacts: session.contacts.reload()
         }
@@ -234,6 +253,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     @objc func pmSpam(_ sender: Any?) { act(.markSpam) }
 
     @objc func pmToggleRead(_ sender: Any?) {
+        if let targets = combinedTargets {
+            return app.allInboxes.perform(targets.contains(where: \.conversation.isUnread) ? .markRead : .markUnread, on: targets)
+        }
         guard let mail = app.current?.mail else { return }
         let targets = mail.targetConversations
         let anyUnread = targets.contains(where: \.isUnread)
@@ -242,6 +264,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     }
 
     @objc func pmToggleStar(_ sender: Any?) {
+        if let targets = combinedTargets {
+            return app.allInboxes.perform(targets.allSatisfy(\.conversation.isStarred) ? .unstar : .star, on: targets)
+        }
         guard let mail = app.current?.mail else { return }
         let targets = mail.targetConversations
         mail.perform(targets.allSatisfy(\.isStarred) ? .unstar : .star, on: targets)
@@ -261,13 +286,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let session = app.current
         let mail = session?.mail
-        let targets = mail?.targetConversations ?? []
-        let capabilities = mail?.capabilities
+        let combined = combinedTargets
+        let targets = combined?.map(\.conversation) ?? mail?.targetConversations ?? []
+        // The accounts the conversations are in: in All Inboxes, one that can do it is enough.
+        let mails = combined.map { app.allInboxes.byAccount($0).map(\.mail) } ?? [mail].compactMap { $0 }
         // While text is being typed, keys like ⌘⌫ belong to the text, not to the conversation behind it.
         let typing = window.map(Self.isEditingText) ?? false
         // Drafts are only edited or thrown away.
-        let inDrafts = mail?.showsDrafts == true
-        let inTrash = mail?.showsTrash == true
+        let inDrafts = combined == nil && mail?.showsDrafts == true
+        let inTrash = combined == nil && mail?.showsTrash == true
         switch menuItem.action {
         case #selector(pmNewMessage(_:)), #selector(pmNewContact(_:)), #selector(pmRefresh(_:)), #selector(pmFind(_:)),
              #selector(pmAccountSettings(_:)), #selector(pmRemoveAccount(_:)):
@@ -284,24 +311,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
             menuItem.title = app.isSidebarExpanded ? "Hide Sidebar" : "Show Sidebar"
             return session != nil
         case #selector(pmSwitchAccount(_:)):
-            menuItem.state = (menuItem.representedObject as? UUID) == app.accounts.currentID ? .on : .off
+            let showsAll = app.module == .mail && app.allInboxes.isShowing
+            menuItem.state = !showsAll && (menuItem.representedObject as? UUID) == app.accounts.currentID ? .on : .off
             return true
+        case #selector(pmAllInboxes(_:)):
+            menuItem.state = app.module == .mail && app.allInboxes.isShowing ? .on : .off
+            return app.allInboxes.isAvailable
         case #selector(pmReply(_:)), #selector(pmReplyAll(_:)), #selector(pmForward(_:)):
             return app.module == .mail && mail?.openMessages.contains { !$0.summary.isDraft } == true
         case #selector(pmArchive(_:)):
-            return !typing && app.module == .mail && !targets.isEmpty && capabilities?.canArchive == true && !inDrafts && !inTrash
+            return !typing && app.module == .mail && !targets.isEmpty && mails.contains(where: \.capabilities.canArchive) && !inDrafts && !inTrash
         case #selector(pmTrash(_:)):
             return !typing && app.module == .mail && !targets.isEmpty
         case #selector(pmSpam(_:)):
-            return !typing && app.module == .mail && !targets.isEmpty && mail?.canReportSpam == true && !inDrafts
+            return !typing && app.module == .mail && !targets.isEmpty && mails.contains(where: \.canReportSpam) && !inDrafts
         case #selector(pmToggleRead(_:)):
             menuItem.title = targets.contains(where: \.isUnread) ? "Mark as Read" : "Mark as Unread"
             return !typing && app.module == .mail && !targets.isEmpty && !inDrafts
         case #selector(pmToggleStar(_:)):
             menuItem.title = !targets.isEmpty && targets.allSatisfy(\.isStarred) ? "Remove Star" : "Add Star"
-            return !typing && app.module == .mail && !targets.isEmpty && capabilities?.canStar == true && !inDrafts && !inTrash
+            return !typing && app.module == .mail && !targets.isEmpty && mails.contains(where: \.capabilities.canStar) && !inDrafts && !inTrash
         case #selector(pmMoveTo(_:)):
-            return !typing && app.module == .mail && !targets.isEmpty && capabilities?.canMove == true && !inDrafts
+            return !typing && app.module == .mail && combined == nil && !targets.isEmpty && mail?.capabilities.canMove == true && !inDrafts
         case #selector(pmSendMessage(_:)):
             return app.composers.contains { !$0.isMinimized }
         default:

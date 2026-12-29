@@ -118,6 +118,17 @@ public actor MicrosoftMailService: MailService {
 
     // MARK: Listing
 
+    /// What was typed, in Microsoft's search language. `from:`, `to:`, `cc:` and `subject:` are the same there;
+    /// `has:attachment`, as the other accounts have it, is `hasAttachments:true`. Inside a "quoted phrase" nothing changes.
+    static func searchWords(_ typed: String) -> String {
+        typed.split(separator: "\"", omittingEmptySubsequences: false).enumerated().map { index, part in
+            guard index.isMultiple(of: 2) else { return String(part) }
+            return part.split(separator: " ", omittingEmptySubsequences: false).map { word in
+                ["has:attachment", "has:attachments"].contains(word.lowercased()) ? "hasAttachments:true" : String(word)
+            }.joined(separator: " ")
+        }.joined(separator: "\"")
+    }
+
     public func listConversations(_ request: ListRequest) async throws -> ConversationPage {
         let search = request.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flagged = request.folderID == Self.flaggedFolderID
@@ -152,7 +163,7 @@ public actor MicrosoftMailService: MailService {
             query.append(("$count", "true"))
             if request.pageIndex > 0 { query.append(("$skip", String(min(request.pageIndex, 1_000_000) * pageSize))) }
         } else {
-            let escaped = search.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            let escaped = Self.searchWords(search).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             query.append(("$search", "\"\(escaped)\""))
         }
         do {

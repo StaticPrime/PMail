@@ -13,7 +13,7 @@ struct ConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                IconButton(symbol: "arrow.left", help: "Back to \(mail.listTitle)") { mail.closeConversation() }
+                IconButton(symbol: "arrow.left", help: "Back to \(app.mailListTitle)") { mail.closeConversation() }
                     .padding(.leading, 12)
                     .padding(.trailing, 8)
                 if let queued = mail.openQueuedItem {
@@ -36,13 +36,9 @@ struct ConversationView: View {
                     ConversationActions(app: app, mail: mail, targets: [conversation])
                 }
                 Spacer()
-                IconButton(symbol: "chevron.left", help: help("Newer"), isDisabled: mail.neighbor(-1) == nil) {
-                    if let newer = mail.neighbor(-1) { mail.open(newer) }
-                }
-                IconButton(symbol: "chevron.right", help: help("Older"), isDisabled: mail.neighbor(1) == nil) {
-                    if let older = mail.neighbor(1) { mail.open(older) }
-                }
-                .padding(.trailing, 12)
+                IconButton(symbol: "chevron.left", help: help("Newer"), isDisabled: !app.hasNeighbor(-1)) { app.openNeighbor(-1) }
+                IconButton(symbol: "chevron.right", help: help("Older"), isDisabled: !app.hasNeighbor(1)) { app.openNeighbor(1) }
+                    .padding(.trailing, 12)
             }
             .frame(height: 52)
             Divider().overlay(Theme.divider)
@@ -75,7 +71,8 @@ struct ConversationView: View {
 
     /// An arrow's help, with where the conversation is in the list.
     private func help(_ title: String) -> String {
-        mail.positionText.isEmpty ? title : "\(title) (\(mail.positionText))"
+        let position = app.allInboxes.isShowing ? app.allInboxes.positionText : mail.positionText
+        return position.isEmpty ? title : "\(title) (\(position))"
     }
 
     /// Reply as a paw button, then Reply all (when there's anyone else to reply to) and Forward, under the newest

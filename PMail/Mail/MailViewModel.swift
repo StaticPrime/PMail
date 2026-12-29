@@ -88,6 +88,8 @@ final class MailViewModel {
         var fromSpam = false
         /// Whether it says anything about the mail: not when PMail moved phishing by itself.
         var learns = true
+        /// Whether it takes its messages out of the inbox, so All Inboxes leaves them out too.
+        var leavesInbox = false
     }
     @ObservationIgnored private var pending: [UUID: PendingAction] = [:]
     @ObservationIgnored private var committing: [UUID: PendingAction] = [:]
@@ -306,6 +308,7 @@ final class MailViewModel {
                 copyReloadScheduled = false
                 await loadFolders(thenList: false)
                 reloadListQuietly()
+                app?.allInboxes.inboxChanged(in: account.id)
                 if currentFolder?.role == .inbox { refreshTabCounts() }
             }
         }
@@ -419,6 +422,7 @@ final class MailViewModel {
     /// New mail came in, or the server said something changed: counts and the list showing are fetched again
     /// (without clearing what's there).
     func serverChanged() {
+        app?.allInboxes.inboxChanged(in: account.id)
         Task {
             await loadFolders(thenList: false)
             if activeSearch == nil, pageIndex == 0, !showsLocalFolder { loadList() }
@@ -434,14 +438,15 @@ final class MailViewModel {
             for item in waiting {
                 do {
                     try await carryOut(item)
-                    settleInboxUnread(item.id, reachedServer: true)
+                    settle(item, reachedServer: true)
                 } catch {
-                    settleInboxUnread(item.id, reachedServer: false)
+                    settle(item, reachedServer: false)
                     app?.report(error, doing: "That change")
                 }
             }
             await loadFolders(thenList: false)
             loadList()
+            app?.allInboxes.inboxChanged(in: account.id)
         }
     }
 
@@ -573,6 +578,15 @@ final class MailViewModel {
         activeSearch = nil
         resetPaging()
         loadList()
+    }
+
+    /// All Inboxes is about to show this account's inbox with the others': it goes to its inbox (from another folder or a
+    /// search), with nothing open or ticked, so what's done to its conversations there is done from the inbox.
+    func prepareForAllInboxes() {
+        closeConversation()
+        checkedIDs = []
+        guard let inbox, activeSearch != nil || selectedFolderID != inbox.id else { return }
+        select(folderID: inbox.id)
     }
 
     func select(tabID: String) {
@@ -860,9 +874,10 @@ final class MailViewModel {
     // MARK: Actions
 
     /// Stars, marks or files conversations. Archiving, deleting, spam and moves leave the list at once and reach
-    /// the server after a few seconds, unless Undo is clicked first.
-    func perform(_ action: MailAction, on conversations: [Conversation]) {
-        guard allows(action) else { return }
+    /// the server after a few seconds, unless Undo is clicked first; for those it returns what `undo` takes back.
+    @discardableResult
+    func perform(_ action: MailAction, on conversations: [Conversation]) -> UUID? {
+        guard allows(action) else { return nil }
         let messages: [MessageSummary]
         switch action {
         case .star:
@@ -877,12 +892,13 @@ final class MailViewModel {
         default:
             messages = conversations.flatMap(\.messages)
         }
-        guard !messages.isEmpty else { return }
+        guard !messages.isEmpty else { return nil }
         switch action {
         case .markRead, .markUnread, .star, .unstar, .markImportant, .markNotImportant, .addLabel:
             setFlags(action, on: messages)
+            return nil
         default:
-            fileAway(action, messages: messages, count: conversations.count)
+            return fileAway(action, messages: messages, count: conversations.count)
         }
     }
 
@@ -933,6 +949,7 @@ final class MailViewModel {
             } catch {
                 app?.report(error, doing: "That change")
                 loadList()
+                app?.allInboxes.inboxChanged(in: account.id)
             }
         }
     }
@@ -947,6 +964,7 @@ final class MailViewModel {
     }
 
     private func updateMessages(_ ids: Set<String>, _ change: (inout MessageSummary) -> Void) {
+        app?.allInboxes.update(ids, in: account.id, change)
         for index in conversations.indices {
             for messageIndex in conversations[index].messages.indices where ids.contains(conversations[index].messages[messageIndex].id) {
                 change(&conversations[index].messages[messageIndex])
@@ -978,8 +996,36 @@ final class MailViewModel {
         }
     }
 
+    /// Whether an action takes messages out of the inbox, wherever they're listed.
+    private func leavesInbox(_ action: MailAction) -> Bool {
+        switch action {
+        case .archive, .trash, .markSpam, .deleteForever: true
+        case let .move(target): target != inbox?.id
+        case let .removeLabel(label): label == inbox?.id
+        default: false
+        }
+    }
+
+    /// What the note along the bottom says once conversations are filed away, for what every account words the same.
+    static func note(for action: MailAction, count: Int) -> String {
+        let noun = count == 1 ? "Conversation" : "\(count) conversations"
+        return switch action {
+        case .archive: "\(noun) archived."
+        case .trash: "\(noun) moved to Trash."
+        case .markSpam: "\(noun) marked as spam."
+        case .notSpam, .moveToInbox: "\(noun) moved to Inbox."
+        case .deleteForever: "\(noun) deleted forever."
+        default: "Done."
+        }
+    }
+
+    static func snoozeNote(count: Int, until date: Date) -> String {
+        "\(count == 1 ? "Conversation" : "\(count) conversations") snoozed until \(AppClock.formatting.laterDate(date))."
+    }
+
+    @discardableResult
     private func fileAway(_ action: MailAction, messages: [MessageSummary], count: Int, note: String? = nil, onUndo: (() -> Void)? = nil,
-                          alwaysLeaves: Bool = false, discardsDrafts: Bool = false, staysOpen: Bool = false, learns: Bool = true) {
+                          alwaysLeaves: Bool = false, discardsDrafts: Bool = false, staysOpen: Bool = false, learns: Bool = true) -> UUID {
         let ids = Set(messages.map(\.id))
         let snapshot = conversations
         let total = totalCount
@@ -1010,14 +1056,9 @@ final class MailViewModel {
         let noun = count == 1 ? "Conversation" : "\(count) conversations"
         let text: String
         switch action {
-        case .archive: text = "\(noun) archived."
-        case .trash: text = "\(noun) moved to Trash."
-        case .markSpam: text = "\(noun) marked as spam."
-        case .notSpam, .moveToInbox: text = "\(noun) moved to Inbox."
         case let .move(target): text = "\(noun) moved to “\(folder(target).map(displayName(for:)) ?? "the folder")”."
         case let .removeLabel(label): text = "\(noun) removed from “\(folder(label)?.name ?? "the label")”."
-        case .deleteForever: text = "\(noun) deleted forever."
-        default: text = "Done."
+        default: text = Self.note(for: action, count: count)
         }
         let undoable = action != .deleteForever
         var item = PendingAction(id: id, action: action, messages: messages, listKey: listKey, snapshot: snapshot, total: total, onUndo: onUndo)
@@ -1025,6 +1066,7 @@ final class MailViewModel {
         item.discardsDrafts = discardsDrafts
         item.fromSpam = currentFolder?.role == .spam
         item.learns = learns
+        item.leavesInbox = leavesInbox(action)
         let delay = undoable ? undoDelay : 0
         item.task = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
@@ -1032,6 +1074,7 @@ final class MailViewModel {
             await self?.commit(id)
         }
         pending[id] = item
+        if item.leavesInbox { app?.allInboxes.filingAway(ids, in: account.id) }
         // The inbox's unread count follows at once, rather than once the change reaches the server.
         if unreadChange != 0 {
             inboxUnreadChanges[id] = unreadChange
@@ -1041,6 +1084,7 @@ final class MailViewModel {
                   action: undoable ? { [weak self] in self?.undo(id) } : nil)
         // With the mail on this Mac, the next conversations move up at once to fill the page.
         if leaves, capabilities.listsFromLocalCopy { reloadListQuietly() }
+        return id
     }
 
     /// What filing messages away does to the inbox's unread count, judged from all that's known of their conversations.
@@ -1065,6 +1109,13 @@ final class MailViewModel {
         rebuildFolders()
     }
 
+    /// An action is done with, for the inbox's count and for All Inboxes: it reached the server, or it was undone or
+    /// refused.
+    private func settle(_ item: PendingAction, reachedServer: Bool) {
+        settleInboxUnread(item.id, reachedServer: reachedServer)
+        if item.leavesInbox { app?.allInboxes.settled(Set(item.messages.map(\.id)), in: account.id, areGone: reachedServer) }
+    }
+
     /// Sends a waiting action to the server; offline, it waits for the network.
     private func commit(_ id: UUID) async {
         guard let item = pending.removeValue(forKey: id) else { return }
@@ -1072,7 +1123,7 @@ final class MailViewModel {
         defer { committing[id] = nil }
         do {
             try await carryOut(item)
-            settleInboxUnread(id, reachedServer: true)
+            settle(item, reachedServer: true)
             if item.discardsDrafts {
                 draftsChanged()
                 // The server's copies that drafts kept on this Mac were to replace go now, when it can be reached.
@@ -1085,7 +1136,7 @@ final class MailViewModel {
             connectionTrouble = true
             app?.show("You’re offline. That change will be made when PMail can reach the server again.")
         } catch {
-            settleInboxUnread(id, reachedServer: false)
+            settle(item, reachedServer: false)
             app?.report(error, doing: "That change")
             loadList()
         }
@@ -1095,7 +1146,7 @@ final class MailViewModel {
     func undo(_ id: UUID) {
         guard let item = pending.removeValue(forKey: id) else { return }
         item.task?.cancel()
-        settleInboxUnread(id, reachedServer: false)
+        settle(item, reachedServer: false)
         item.onUndo?()
         if item.listKey == listKey {
             conversations = item.snapshot
@@ -1113,11 +1164,11 @@ final class MailViewModel {
             Task {
                 do {
                     try await carryOut(item)
-                    settleInboxUnread(item.id, reachedServer: true)
+                    settle(item, reachedServer: true)
                 } catch where Self.isConnectionProblem(error) {
                     waitingForNetwork.append(item)
                 } catch {
-                    settleInboxUnread(item.id, reachedServer: false)
+                    settle(item, reachedServer: false)
                     app?.report(error, doing: "That change")
                 }
             }
@@ -1132,7 +1183,7 @@ final class MailViewModel {
         for item in items {
             item.task?.cancel()
             let reached = (try? await carryOut(item)) != nil
-            settleInboxUnread(item.id, reachedServer: reached)
+            settle(item, reachedServer: reached)
         }
     }
 
@@ -1471,7 +1522,10 @@ final class MailViewModel {
             guard let email = message.from?.email.lowercased(), email != own, !addresses.contains(email) else { continue }
             addresses.append(email)
         }
-        guard !addresses.isEmpty else { return perform(.markSpam, on: conversations) }
+        guard !addresses.isEmpty else {
+            perform(.markSpam, on: conversations)
+            return
+        }
         // The account's own domain isn't offered: blocking it would send its own mail to the spam folder.
         let ownDomain = BlockedSender.domain(ofAddress: own)
         var domains: [String] = []
@@ -1492,7 +1546,10 @@ final class MailViewModel {
         case .senders: rules = report.addresses.map { BlockedSender.address($0, at: now) }
         case .domains: rules = report.domains.map { BlockedSender(kind: .domain, value: $0, blockedAt: now) }
         }
-        guard !rules.isEmpty else { return perform(.markSpam, on: report.conversations) }
+        guard !rules.isEmpty else {
+            perform(.markSpam, on: report.conversations)
+            return
+        }
         var targets = report.conversations
         if currentFolder?.role == .inbox {
             let reported = Set(targets.map(\.id))
@@ -1528,7 +1585,7 @@ final class MailViewModel {
     @ObservationIgnored private var screening: [String: Task<Void, Never>] = [:]
 
     func refreshJunkMarks() {
-        let summaries = conversations.flatMap(\.messages) + openMessages.map(\.summary)
+        let summaries = conversations.flatMap(\.messages) + openMessages.map(\.summary) + (app?.allInboxes.messages(of: account.id) ?? [])
         let marks = storage.junkMarks
         let checks = storage.phishingChecks
         Task {
@@ -1732,17 +1789,17 @@ final class MailViewModel {
     }
 
     /// Puts conversations away until `date`: out of the inbox now, back (unread, with a notification) then.
-    func snooze(_ conversations: [Conversation], until date: Date) {
-        guard canSnooze, !conversations.isEmpty else { return }
+    @discardableResult
+    func snooze(_ conversations: [Conversation], until date: Date) -> UUID? {
+        guard canSnooze, !conversations.isEmpty else { return nil }
         let snoozes = conversations.map { Snooze(conversation: $0, wakeAt: date) }
         let book = storage.snoozes
         Task {
             for snooze in snoozes { try? await book.add(snooze) }
             await refreshLocalFolders()
         }
-        let noun = conversations.count == 1 ? "Conversation" : "\(conversations.count) conversations"
-        fileAway(.archive, messages: conversations.flatMap(\.messages), count: conversations.count,
-                 note: "\(noun) snoozed until \(AppClock.formatting.laterDate(date)).", onUndo: { [weak self] in
+        return fileAway(.archive, messages: conversations.flatMap(\.messages), count: conversations.count,
+                 note: Self.snoozeNote(count: conversations.count, until: date), onUndo: { [weak self] in
                      Task {
                          for snooze in snoozes { await book.remove(snooze.id) }
                          await self?.refreshLocalFolders()

@@ -153,7 +153,7 @@ private struct ModuleSwitcher: View {
         VStack(spacing: expanded ? 4 : 8) {
             ForEach(AppModel.Module.allCases) { module in
                 ModuleRow(module: module, isSelected: app.module == module, expanded: expanded,
-                          badge: module == .mail ? app.current?.mail.unreadInbox ?? 0 : 0) {
+                          badge: module == .mail ? app.mailUnread : 0) {
                     app.show(module)
                 }
             }

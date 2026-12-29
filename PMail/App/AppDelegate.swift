@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PrivacySettings.shared.routeChanged()
         showMainWindow(nil)
         app.current?.activate()
+        app.allInboxes.restore()
         let sync = SyncController(app: app, notifier: notifier)
         app.sync = sync
         sync.start()

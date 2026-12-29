@@ -300,31 +300,7 @@ public indirect enum IMAPSearchKey: Sendable, Hashable {
         }
     }
 
-    /// Search keys for words someone typed: each word (or "quoted phrase") must be in the sender, the subject or
-    /// the text.
-    public static func matching(query: String) -> [IMAPSearchKey] {
-        words(in: query).prefix(8).map { .or(.or(.from($0), .subject($0)), .text($0)) }
-    }
-
-    static func words(in query: String) -> [String] {
-        var words: [String] = []
-        var current = ""
-        var inQuotes = false
-        func finish() {
-            if !current.isEmpty { words.append(current) }
-            current = ""
-        }
-        for character in query {
-            if character == "\"" {
-                finish()
-                inQuotes.toggle()
-            } else if character.isWhitespace, !inQuotes {
-                finish()
-            } else {
-                current.append(character)
-            }
-        }
-        finish()
-        return words
-    }
+    /// Search keys for what someone typed: each word (or "quoted phrase") must be in the sender, the subject or the
+    /// text, and each operator (`from:alex`, `is:unread`; see `MailQuery`) must hold.
+    public static func matching(query: String) -> [IMAPSearchKey] { MailQuery(query).imapKeys }
 }

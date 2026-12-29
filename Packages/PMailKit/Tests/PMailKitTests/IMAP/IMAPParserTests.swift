@@ -236,7 +236,6 @@ import Testing
         #expect(unicode.parts == [.text(#"OR HEADER In-Reply-To "<a@b>" SUBJECT "#), .literal(Data("café".utf8))])
         #expect(unicode.hasNonASCII)
         #expect(IMAPSearchKey.any([.seen, .flagged, .draft]) == .or(.seen, .or(.flagged, .draft)))
-        #expect(IMAPSearchKey.words(in: "  a  \"b c\"d ") == ["a", "b c", "d"])
     }
 }
 

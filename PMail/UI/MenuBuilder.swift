@@ -166,6 +166,9 @@ final class DynamicMenus: NSObject, NSMenuDelegate {
     func fillAccounts(_ menu: NSMenu) {
         menu.removeAllItems()
         typealias W = MainWindowController
+        if app?.allInboxes.isAvailable == true {
+            menu.addItem(MenuBuilder.item("All Inboxes", #selector(W.pmAllInboxes(_:)), "0", [.command, .control], symbol: "tray.full"))
+        }
         for (index, account) in (app?.accounts.accounts ?? []).enumerated() {
             let key = index < 9 ? "\(index + 1)" : ""
             let item = MenuBuilder.item("\(account.name.isEmpty ? account.email : account.name) — \(account.email)",

@@ -2792,6 +2792,154 @@ enum SelfTest {
             wait("the inbox list") { !mail.isLoadingList }
         }
 
+        // MARK: All Inboxes
+        let all = app.allInboxes
+        func mailbox(_ id: UUID) -> MailViewModel { app.accounts.session(for: id)!.mail }
+        func ask(_ message: AppModel.Sheet?) -> AppModel.NewMessage? {
+            if case let .chooseSender(message)? = message { return message }
+            return nil
+        }
+        let menuItem = NSMenuItem(title: "All Inboxes", action: #selector(MainWindowController.pmAllInboxes(_:)), keyEquivalent: "0")
+        /// The rows acted on, from two accounts, and the row a conversation was opened from.
+        let combinedRows = Recorded<CombinedInbox.Entry>()
+        step {
+            check(!all.isEnabled && !all.isAvailable && !all.isShowing, "All Inboxes is off until someone turns it on")
+            check(!controller.validateMenuItem(menuItem), "and its menu command with it")
+            let composer = app.compose()
+            check(composer?.session === session && app.sheet == nil, "with it off, a new message is from the account showing, without asking")
+            if let composer { app.close(composer) }
+            app.show(.mail)
+            all.setEnabled(true)
+            check(all.isShowing && all.isAvailable && controller.validateMenuItem(menuItem) && menuItem.state == .on, "turned on, it shows")
+            wait("every account's inbox", upTo: 8) { !all.isLoading && Set(all.entries.map(\.accountID)).count == 3 }
+        }
+        step {
+            let entries = all.entries
+            check(Set(entries.map(\.accountID)) == Set(app.accounts.accounts.map(\.id)), "All Inboxes lists every account's mail")
+            check(entries.count == all.pageSize && zip(entries, entries.dropFirst()).allSatisfy { $0.conversation.date >= $1.conversation.date },
+                  "newest first, a page at a time", "\(entries.count)")
+            check(Set(entries.map(\.id)).count == entries.count, "each once")
+            check(app.mailListTitle == "All Inboxes" && all.rangeText.hasPrefix("1–50 of "), "and says so", all.rangeText)
+            check(all.problems.isEmpty, "with no account missing", "\(all.problems)")
+            all.nextPage()
+            wait("the second page") { !all.isLoading && all.pageIndex == 1 && !all.entries.isEmpty }
+        }
+        step {
+            check(all.rangeText.hasPrefix("51–") && all.canGoBack, "the second page follows the first", all.rangeText)
+            all.previousPage()
+            // Ticked rows from two accounts are filed together, with one Undo.
+            let picked = [SampleData.microsoftID, SampleData.iCloudID].compactMap { id in all.entries.first { $0.accountID == id } }
+            combinedRows.values = picked
+            for id in [SampleData.googleID, SampleData.microsoftID, SampleData.iCloudID] { mailbox(id).undoDelay = 30 }
+            picked.forEach { all.toggleChecked($0.id) }
+            check(picked.count == 2 && all.checkedEntries.count == 2, "rows of two accounts are ticked")
+            let archive = NSMenuItem(title: "Archive", action: #selector(MainWindowController.pmArchive(_:)), keyEquivalent: "")
+            check(controller.validateMenuItem(archive), "and the Message menu works on them")
+            if let event = key("e", window: window) { _ = controller.handleKey(event) }
+            check(!all.entries.contains { entry in picked.contains { $0.id == entry.id } }, "E archives both at once")
+            check(app.toast?.text == "2 conversations archived.", "with one note for the two accounts", app.toast?.text ?? "no note")
+            app.toast?.action?()
+            check(picked.allSatisfy { row in all.entries.contains { $0.id == row.id } }, "and one Undo that puts both back")
+            all.check(.none)
+            // An archive still waiting out Undo when the list is left, then undone, is back when it shows again.
+            all.perform(.archive, on: [picked[0]])
+            app.switchAccount(to: SampleData.googleID)
+            check(!all.isShowing && app.current?.id == SampleData.googleID, "switching to an account leaves All Inboxes")
+            app.toast?.action?()
+            all.show()
+            wait("the list again") { !all.isLoading }
+        }
+        step {
+            check(combinedRows.values.first.map { row in all.entries.contains { $0.id == row.id } } == true,
+                  "what's undone after leaving All Inboxes is listed when it shows again")
+            // Archived for good from there, it goes from the account's own inbox.
+            guard let row = combinedRows.values.first else { return }
+            mailbox(row.accountID).undoDelay = 0.05
+            all.perform(.archive, on: [row])
+            wait("the archive to reach that account's server") {
+                guard let service = app.accounts.session(for: row.accountID)?.services.mail as? SampleMailService else { return true }
+                return read { await service.actionLog.contains { "\($0.0)" == "archive" } } ?? false
+            }
+        }
+        step {
+            guard let row = combinedRows.values.first else { return }
+            check(!all.entries.contains { $0.id == row.id } && !mailbox(row.accountID).conversations.contains { $0.id == row.conversation.id },
+                  "archived there, a conversation leaves its own account's inbox")
+            all.refresh()
+            wait("the list to load again") { !all.isLoading }
+        }
+        step {
+            guard let row = combinedRows.values.first else { return }
+            check(!all.entries.contains { $0.id == row.id }, "and stays out once the inboxes load again")
+            // Opening one shows its account, and going back comes back to the list.
+            guard let other = all.entries.first(where: { $0.accountID == SampleData.iCloudID }) else { return check(false, "an iCloud row is listed") }
+            combinedRows.values = [other]
+            all.open(other)
+            wait("the conversation to open") { !mail.openMessages.isEmpty }
+        }
+        step {
+            guard let row = combinedRows.values.first else { return }
+            check(session.id == SampleData.iCloudID && mail.openConversation?.id == row.conversation.id && all.isShowing && !all.isListing,
+                  "a row opens in the account it's in")
+            check(!all.positionText.isEmpty, "with its place in All Inboxes", all.positionText)
+            // A reply is always from the account the message came to, without asking.
+            if let event = key("r", window: window) { _ = controller.handleKey(event) }
+            let reply = app.composers.last
+            check(app.sheet == nil && reply?.session.id == SampleData.iCloudID, "a reply is from the account the message came to, without asking",
+                  reply?.account.email ?? "none")
+            if let reply { app.close(reply) }
+            all.rememberSender(SampleData.googleID)
+            if let message = mail.openMessages.last { app.reply(to: message, kind: .replyAll, in: session) }
+            check(app.composers.last?.session.id == SampleData.iCloudID, "even with another account remembered for new messages")
+            if let reply = app.composers.last { app.close(reply) }
+            all.rememberSender(nil)
+            if let index = all.entries.firstIndex(where: { $0.id == row.id }), index + 1 < all.entries.count {
+                let next = all.entries[index + 1]
+                if let event = key("j", window: window) { _ = controller.handleKey(event) }
+                check(mail.openConversation?.id == next.conversation.id && session.id == next.accountID, "J goes on to the next one, whichever account it's in")
+            }
+            if let event = key("u", window: window) { _ = controller.handleKey(event) }
+            check(all.isListing && app.mailListTitle == "All Inboxes", "and U goes back to All Inboxes")
+        }
+        step {
+            // A new message asks who it's from, until told not to.
+            check(app.compose(subject: "Which account?") == nil && ask(app.sheet)?.subject == "Which account?" && app.composers.isEmpty,
+                  "a new message asks which account it's from")
+            if let message = ask(app.sheet), let from = app.accounts.session(for: SampleData.microsoftID) {
+                app.sheet = nil
+                let composer = app.compose(message, from: from)
+                check(composer.account.email == from.account.email && composer.subject == "Which account?", "and goes from the one picked")
+                app.close(composer)
+            }
+            all.rememberSender(SampleData.microsoftID)
+            let composer = app.compose()
+            check(app.sheet == nil && composer?.session.id == SampleData.microsoftID, "with Don't ask again, the next goes from it straight away")
+            if let composer { app.close(composer) }
+            check(AllInboxes(accounts: app.accounts).rememberedSender == SampleData.microsoftID, "even once PMail opens again")
+            all.rememberSender(nil)
+            check(app.compose() == nil && ask(app.sheet) != nil, "and Ask every time, in Settings, asks again")
+            app.sheet = nil
+            app.searchMail("the")
+            wait("the search of every account") { all.activeSearch == "the" && !all.isLoading }
+        }
+        step {
+            check(Set(all.entries.map(\.accountID)).count > 1 && app.mailListTitle.contains("the"), "a search from All Inboxes covers every account",
+                  "\(all.entries.count) in \(Set(all.entries.map(\.accountID)).count) accounts")
+            app.clearMailSearch()
+            check(all.activeSearch == nil && all.isShowing, "and clearing it goes back to the list")
+            wait("the inboxes again") { !all.isLoading && !all.entries.isEmpty }
+        }
+        step {
+            check(validateEveryMenuItem(controller) >= 30, "every menu item can be checked on All Inboxes")
+            all.setEnabled(false)
+            check(!all.isShowing && !all.isAvailable && app.mailListTitle == mail.listTitle, "turned off, one account shows again")
+            let composer = app.compose()
+            check(composer?.session === session && app.sheet == nil, "and new messages are from it, without asking")
+            if let composer { app.close(composer) }
+            app.switchAccount(to: SampleData.googleID)
+            wait("the first account's inbox") { !mail.isLoadingList && !mail.conversations.isEmpty }
+        }
+
         // MARK: Accounts, windows and menus
         step {
             // The client ID comes from the environment, or from the build's settings (Config/Secrets.xcconfig) by way of Info.plist.
@@ -2816,8 +2964,10 @@ enum SelfTest {
             check(AboutView.version.hasPrefix("Version "), "and the version", AboutView.version)
             check(AboutView.copyright.contains("GNU General Public License"), "and the license")
             NSApp.windows.first { $0.windowController is AboutWindowController }?.close()
+            app.allInboxes.rememberSender(SampleData.iCloudID)
             app.removeAccount(SampleData.iCloudID)
             check(app.accounts.accounts.count == 2 && app.accounts.session(for: SampleData.iCloudID) == nil, "removing an account")
+            check(app.allInboxes.rememberedSender == nil, "forgets it as the one new messages are from")
             check(app.current?.account.kind == .google, "keeps the account showing")
             NSApp.appearance = NSAppearance(named: .darkAqua)
         }

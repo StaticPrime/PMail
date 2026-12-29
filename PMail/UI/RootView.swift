@@ -74,6 +74,8 @@ struct RootView: View {
             if let session = app.current { ImportEventsSheet(app: app, model: session.calendar, file: file) }
         case .shortcuts:
             ShortcutsView()
+        case let .chooseSender(message):
+            SenderQuestion(app: app, message: message)
         case .healthyPaws:
             HealthyPawsQuestion(app: app)
         }
@@ -106,7 +108,7 @@ struct SearchField: View {
         .onChange(of: focused) { _, now in if !now { opened = false } }
         .onChange(of: app.searchText) { _, text in
             // Calendars and contacts filter as you type; mail searches the server when you press Return.
-            if text.isEmpty, app.module == .mail { app.current?.mail.clearSearch() }
+            if text.isEmpty, app.module == .mail { app.clearMailSearch() }
         }
     }
 
@@ -184,13 +186,13 @@ struct SearchField: View {
     }
 
     private func submit() {
-        if app.module == .mail { app.current?.mail.search(app.searchText) }
+        if app.module == .mail { app.searchMail(app.searchText) }
         if app.module == .calendar, !app.searchText.isEmpty { app.current?.calendar.mode = .schedule }
     }
 
     private func clear() {
         app.searchText = ""
-        if app.module == .mail { app.current?.mail.clearSearch() }
+        if app.module == .mail { app.clearMailSearch() }
     }
 }
 

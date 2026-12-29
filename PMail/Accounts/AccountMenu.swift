@@ -39,8 +39,17 @@ struct AccountMenu: View {
                 }
                 .padding(.top, 14)
             }
-            let others = app.accounts.accounts.filter { $0.id != app.accounts.currentID }
+            // From All Inboxes, the account whose folders show is one to switch to as well.
+            let showsAll = app.module == .mail && app.allInboxes.isShowing
+            let others = app.accounts.accounts.filter { showsAll || $0.id != app.accounts.currentID }
             VStack(spacing: 0) {
+                if app.allInboxes.isAvailable, !showsAll {
+                    MenuRow(symbol: "tray.full", title: "All Inboxes") {
+                        dismiss()
+                        app.show(.mail)
+                        app.allInboxes.show()
+                    }
+                }
                 ForEach(others) { account in
                     AccountRow(account: account, unread: app.sync?.unread(for: account.id) ?? 0) {
                         dismiss()

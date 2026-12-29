@@ -97,21 +97,15 @@ public actor LocalMailStore {
         return Self.newestFirst(entries.values.map(\.summary).filter { $0.labelIDs.contains(labelID) })
     }
 
-    /// Messages whose subject, sender, recipients or snippet contain every word of `text`, ignoring case and
-    /// accents, newest first. With `folderID`, only that folder is searched.
+    /// Messages that match what was typed (every word in the subject, sender, recipients or snippet, ignoring case and
+    /// accents, and every operator such as `is:unread`; see `MailQuery`), newest first. With `folderID`, only that folder
+    /// is searched.
     public func search(_ text: String, in folderID: String? = nil) -> [MessageSummary] {
         loadIfNeeded()
-        let words = text.split(whereSeparator: \.isWhitespace).map { Self.folded(String($0)) }
-        guard !words.isEmpty else { return [] }
+        let query = MailQuery(text)
+        guard !query.isEmpty else { return [] }
         let found = entries.values.map(\.summary).filter { summary in
-            if let folderID, summary.folderID != folderID { return false }
-            var fields = [summary.subject, summary.snippet]
-            for address in [summary.from].compactMap({ $0 }) + summary.to + summary.cc {
-                fields.append(address.name ?? "")
-                fields.append(address.email)
-            }
-            let haystack = Self.folded(fields.joined(separator: " "))
-            return words.allSatisfy { haystack.contains($0) }
+            (folderID == nil || summary.folderID == folderID) && query.matches(summary)
         }
         return Self.newestFirst(found)
     }
@@ -319,9 +313,5 @@ public actor LocalMailStore {
 
     private static func newestFirst(_ summaries: [MessageSummary]) -> [MessageSummary] {
         summaries.sorted { $0.date != $1.date ? $0.date > $1.date : $0.id < $1.id }
-    }
-
-    private static func folded(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 }

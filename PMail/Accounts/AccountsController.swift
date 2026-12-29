@@ -252,6 +252,7 @@ final class AccountsController {
             sessions[existing.id] = makeSession(existing)
             save()
             switchTo(existing.id)
+            app?.allInboxes.accountChanged(existing.id)
             return sessions[existing.id]!
         }
         try secrets.setSecret(secret, for: account.id)
@@ -262,6 +263,7 @@ final class AccountsController {
         sessions[account.id] = session
         save()
         switchTo(account.id)
+        app?.allInboxes.accountChanged(account.id)
         return session
     }
 
@@ -275,6 +277,7 @@ final class AccountsController {
         accounts[index] = account
         if serversChanged {
             sessions[account.id] = makeSession(account)
+            app?.allInboxes.accountChanged(account.id)
         } else {
             sessions[account.id]?.update(account)
         }

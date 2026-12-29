@@ -24,11 +24,19 @@ enum DebugLaunchOptions {
         AppClock.now = { Date().addingTimeInterval(shift) }
     }
 
-    /// What Other mail account's lookup shows found, for a snapshot: `-PMFoundSettings YES` (servers) or `provider`.
+    /// What Other mail account's lookup shows found, for a snapshot: `-PMFoundSettings YES` (servers), `yahoo` (servers that
+    /// need an app password) or `provider`.
     static var sampleLookup: (email: String, result: MailSettingsResult)? {
         switch defaults.string(forKey: "PMFoundSettings") {
         case "provider"?:
             return ("pug@dogs.example", .provider(.google))
+        case "yahoo"?:
+            let email = "pug@dogs.example"
+            return (email, .servers(FoundMailSettings(
+                incoming: ServerSettings(mailProtocol: .imap, host: "imap.mail.yahoo.com", security: .tls, username: email),
+                otherIncoming: ServerSettings(mailProtocol: .pop3, host: "pop.mail.yahoo.com", security: .tls, username: email),
+                outgoing: ServerSettings(mailProtocol: .smtp, host: "smtp.mail.yahoo.com", security: .tls, username: email),
+                source: .triedServers)))
         case let value? where !value.isEmpty:
             let email = "pug@dogs.example"
             return (email, .servers(FoundMailSettings(
@@ -100,7 +108,9 @@ enum DebugLaunchOptions {
     /// conversation; `-PMCompose YES` (or `reply`, `formatted` or `cc`) opens a compose window; `-PMCalendarView month` (or `day`, `week`,
     /// `schedule`), `-PMEvent 3` (the details of the third event this week) and `-PMEventEditor new` (or a number);
     /// `-PMContact 2` and `-PMContactEditor YES`; `-PMAddAccount YES` (or `google`, `microsoft`, `icloud`, `other`), with
-    /// `-PMFoundSettings YES` (or `provider`) showing settings found for a made-up address in Other's lookup;
+    /// `-PMFoundSettings YES` (or `yahoo`, or `provider`) showing settings found for a made-up address in Other's lookup;
+    /// `-PMAllInboxes YES` shows every account's inbox in one list (`-PMOpen` then opens one of its rows), and
+    /// `-PMChooseSender YES` with it asks which account a new message is from;
     /// `-PMAccountMenu YES`, `-PMSettings YES`, `-PMShowAbout YES`, `-PMShortcuts YES`, `-PMCollapsed YES`;
     /// `-PMWindowWidth`/`-PMWindowHeight` size the window; `-PMAppearance dark` (or `light`) shows it that way whatever
     /// the Mac's own, and `-PMFrostedGlass YES` with the glass of macOS 14 and 15.
@@ -193,12 +203,19 @@ enum DebugLaunchOptions {
         if defaults.bool(forKey: "PMOffline"), let service = session.services.mail as? SampleMailService {
             Task { await service.setFailsLikeOffline(true) }
         }
+        // `-PMAllInboxes YES` turns All Inboxes on and shows it (`-PMOpen` then opens one of its rows).
+        if defaults.bool(forKey: "PMAllInboxes") { app.allInboxes.setEnabled(true) }
+        if defaults.bool(forKey: "PMChooseSender") { app.compose() }
         if let search = defaults.string(forKey: "PMSearch") {
             app.searchText = search
-            if app.module == .mail { mail.search(search) }
+            if app.module == .mail { app.searchMail(search) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            if let open = mail.conversations[safe: defaults.integer(forKey: "PMOpen") - 1] { mail.open(open) }
+            if app.allInboxes.isShowing {
+                if let open = app.allInboxes.entries[safe: defaults.integer(forKey: "PMOpen") - 1] { app.allInboxes.open(open) }
+            } else if let open = mail.conversations[safe: defaults.integer(forKey: "PMOpen") - 1] {
+                mail.open(open)
+            }
             if let compose = defaults.string(forKey: "PMCompose") {
                 if compose == "reply" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {

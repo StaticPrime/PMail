@@ -39,7 +39,7 @@ final class SyncController {
         notifier.onOpen = { [weak app] account, message in app?.openConversation(message, in: account) }
     }
 
-    /// Minutes between checks for the account showing; other accounts are checked half as often.
+    /// Minutes between checks for the account showing (every account, in All Inboxes); others are checked half as often.
     var checkInterval: TimeInterval {
         let minutes = UserDefaults.standard.double(forKey: "CheckMinutes")
         return (minutes > 0 ? minutes : 2) * 60
@@ -117,7 +117,7 @@ final class SyncController {
             let id = session.id
             Task { await self.sendDue(session, at: date) }
             Task { await self.wakeSnoozes(session, at: date) }
-            let interval = id == app.accounts.currentID ? checkInterval : checkInterval * 2
+            let interval = id == app.accounts.currentID || app.allInboxes.isShowing ? checkInterval : checkInterval * 2
             if isOnline, !unsupported.contains(id), date.timeIntervalSince(lastCheck[id] ?? .distantPast) >= interval {
                 Task { await self.check(session) }
             }
@@ -295,7 +295,9 @@ final class SyncController {
 
     /// Whether the window is in front and showing this account's inbox, where a notification would only repeat it.
     private func isShowingInbox(of session: AccountSession) -> Bool {
-        guard let app, NSApp.isActive, app.accounts.currentID == session.id, app.module == .mail else { return false }
+        guard let app, NSApp.isActive, app.module == .mail else { return false }
+        if app.allInboxes.isListing { return app.allInboxes.activeSearch == nil && app.allInboxes.pageIndex == 0 }
+        guard app.accounts.currentID == session.id else { return false }
         return session.mail.currentFolder?.role == .inbox && session.mail.openConversation == nil
     }
 
